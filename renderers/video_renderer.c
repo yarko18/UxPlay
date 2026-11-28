@@ -271,7 +271,13 @@ static GstElement *make_video_sink(const char *converter, const char *videosink,
      * converter may force a DRM-compatible RGB format. */
     GError *error = NULL;
     GString *launch = g_string_new(converter);
-    g_string_append(launch, " ! videoscale ! ");
+    g_string_append(launch, " ! videoscale");
+    if (!strcmp(videosink, "kmssink")) {
+        /* kmssink advertises planar formats such as I420 even when the active
+         * DRM plane cannot import that particular framebuffer layout. */
+        g_string_append(launch, " ! video/x-raw,format=RGBx");
+    }
+    g_string_append(launch, " ! ");
     g_string_append(launch, videosink);
     g_string_append(launch, " name=videosink");
     g_string_append(launch, videosink_options);
