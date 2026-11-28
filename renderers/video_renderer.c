@@ -263,45 +263,26 @@ static const char jpeg_caps[]="image/jpeg";
 static const char h264_caps[]="video/x-h264,stream-format=(string)byte-stream,alignment=(string)au";
 static const char h265_caps[]="video/x-h265,stream-format=(string)byte-stream,alignment=(string)au";
 
-GstElement *make_video_sink(const char *videosink, const char *videosink_options) {
-    /* used to build a videosink for playbin, using the user-specified string "videosink" */ 
-    GstElement *video_sink = gst_element_factory_make(videosink, "videosink");
-    if (!video_sink) {
-        return NULL;
+static GstElement *make_video_sink(const char *converter, const char *videosink,
+                                   const char *videosink_options) {
+    /* Give playbin the same conversion boundary as the mirror pipeline.
+     * In particular, kmssink cannot import every decoded planar framebuffer
+     * (Safari commonly supplies odd-sized I420 MP4 video), while the configured
+     * converter may force a DRM-compatible RGB format. */
+    GError *error = NULL;
+    GString *launch = g_string_new(converter);
+    g_string_append(launch, " ! videoscale ! ");
+    g_string_append(launch, videosink);
+    g_string_append(launch, " name=videosink");
+    g_string_append(launch, videosink_options);
+
+    GstElement *video_sink = gst_parse_bin_from_description(launch->str, TRUE, &error);
+    if (error) {
+        logger_log(logger, LOGGER_ERR, "failed to create HLS video sink from \"%s\": %s",
+                   launch->str, error->message);
+        g_clear_error(&error);
     }
-
-    /* process the video_sink_options */
-    size_t len = strlen(videosink_options);
-    if (!len) {
-        return video_sink;
-    }
-
-    char *options  = (char *) malloc(len + 1);
-    strncpy(options, videosink_options, len + 1);
-
-    /* remove any extension begining with "!" */
-    char *end = strchr(options, '!');
-    if (end) {   
-      *end = '\0';
-    }
-
-    /* add any fullscreen options "property=pval" included in string videosink_options*/    
-    /* OK to use strtok_r in Windows with MSYS2 (POSIX); use strtok_s for MSVC */
-    char *token = NULL;
-    char *text = options;
-
-    while((token = strtok_r(text, " ", &text))) {
-	char *pval = strchr(token, '=');
-        if (pval) {
-            *pval = '\0';
-            pval++;
-            const gchar *property_name = (const gchar *) token;
-            const gchar *value = (const gchar *) pval;
-            g_print("playbin_videosink property: \"%s\" \"%s\"\n", property_name, value);
-            gst_util_set_object_arg(G_OBJECT (video_sink), property_name, value);
-        }
-    }
-    free(options);
+    g_string_free(launch, TRUE);
     return video_sink;
 }
 
@@ -428,12 +409,13 @@ void video_renderer_init(logger_t *render_logger, const char *server_name, video
             renderer_type[i]->codec = hls;
             /* if we are not using an autovideosink, build a videosink based on the string "videosink" */
             if (!auto_videosink) { 
-                GstElement *playbin_videosink = make_video_sink(videosink, videosink_options);  
+                GstElement *playbin_videosink = make_video_sink(converter, videosink, videosink_options);
                 if (!playbin_videosink) {
                     logger_log(logger, LOGGER_ERR, "video_renderer_init: failed to create playbin_videosink");
                 } else {
                     logger_log(logger, LOGGER_DEBUG, "video_renderer_init: create playbin_videosink at %p", playbin_videosink);
                     g_object_set(G_OBJECT (renderer_type[i]->pipeline), "video-sink", playbin_videosink, NULL);
+                    gst_object_unref(playbin_videosink);
                 }
             }
             if (!auto_audiosink && strcmp(audiosink, "0")) {
@@ -1048,10 +1030,12 @@ static gboolean gstreamer_video_pipeline_bus_callback(GstBus *bus, GstMessage *m
     case GST_MESSAGE_ERROR: {
         GError *err = NULL;
         gchar *debug = NULL;
-        gboolean flushing = FALSE;
         gboolean closed_window = FALSE;
         gst_message_parse_error (message, &err, &debug);
         logger_log(logger, LOGGER_INFO, "GStreamer error (video): %s %s", GST_MESSAGE_SRC_NAME(message),err->message);
+        if (debug && *debug) {
+            logger_log(logger, LOGGER_ERR, "GStreamer error details: %s", debug);
+        }
         if (strstr(err->message, "Output window was closed")) {
             closed_window = TRUE;
         }
