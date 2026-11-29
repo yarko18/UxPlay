@@ -4,23 +4,25 @@
 
 ## Текущий снимок
 
-- База: `develop`, `d3ec807` (launcher и тест UX-010); дополнительно обновлены
-  документы передачи. Перед работой проверить фактический HEAD и рабочее дерево.
+- База: `develop`, `f47b1b1`; перед работой проверить фактический HEAD и
+  рабочее дерево.
 - Последние изменения реализации до задачи: `c6c5930` (проверка PulseAudio),
   `609e5d0` (CLI/backend). Протокольная C/C++ FSM этим diff не затронута.
 - Созданы и сохранены в `783ddcf` пять документов передачи: [AGENTS.md](AGENTS.md),
   [ARCHITECTURE.md](ARCHITECTURE.md), [ROADMAP.md](ROADMAP.md),
   [ISSUES.md](ISSUES.md) и этот журнал.
-- В `be18951` исправлена AMD64-зависимость `kms++-utils` (UX-009):
-  `libdrm-tests` + read-only `modetest`; установка новой ревизии пакета
-  на homeserver и её соответствие Git commit не подтверждены.
+- В `be18951` установщик AMD64 переведён на `libdrm-tests`, но последующая
+  замена launcher в `609e5d0` потеряла read-only выбор 60 Hz через `modetest`
+  (UX-009). На homeserver пакет установлен пользователем, однако ревизия
+  native-бинарника по checksum не идентифицирована.
 - Процесс работы: исполнитель готовит решение и результаты; системный
   архитектор проверяет перед финальным принятием/merge. Текущая сессия формирует
   архитектурную базу. Отдельного независимого review этих документов ещё не было.
-- Пользователь запускал установленный `uxplay-home` на AMD64 после reboot;
-  версия установленного бинарника не сверена с Git. Без явного ALSA device
-  launcher ожидает ELD. Локальное исправление ещё не установлено на стенд;
-  звук и реальный AirPlay этой ревизии не проверены.
+- Пользователь установил чистый AMD64-пакет и запустил `uxplay-home` с явным
+  ALSA device; SHA-256 установленного launcher совпадает с `d3ec807`.
+  Ревизия установленного native-бинарника по checksum не идентифицирована.
+  При mirroring TV получает сигнал, но остаётся чёрным, iPhone отключается;
+  `kmssink` пишет `drmModeSetPlane failed: Permission denied (13)` (UX-011).
 
 ## Тестовые платформы
 
@@ -30,7 +32,7 @@
 | Стенд | Известно | Последняя read-only диагностика |
 | --- | --- | --- |
 | Raspberry Pi 3B+, `yarko@192.168.0.241` | ARM64/aarch64, проект `/home/yarko/UxPlay`, V4L2 H.264; источник сведений о модели — пользователь | HDMI disconnected, `/dev/dri/card0` read-write, `v4l2h264dec` найден, launcher ожидает display/audio |
-| PC `yarko@homeserver` (ранее `192.168.0.95`) | AMD64/x86_64, Debian Bookworm по истории APT, Intel/VA decoder; точные CPU/RAM здесь не верифицированы | HDMI-A-1 `connected`, но `enabled=disabled`, DPMS Off; ELD `monitor_present=0`, `eld_valid=0`, PCM3 `closed`, пользовательский PipeWire имеет только `Dummy Output` |
+| PC `yarko@192.168.0.95` | AMD64/x86_64, Debian Bookworm по истории APT, Intel/VA decoder; точные CPU/RAM здесь не верифицированы | До mirroring: HDMI-A-1 `connected`, ELD=0; после попытки: `enabled`/DPMS On, ELD=1, PCM3 RUNNING. Активна графическая сессия GDM/Wayland; статус DRM master требует root-проверки. |
 
 Ранее конфликт звука был связан с Home Assistant audio (PID 3620 по старой
 диагностике). Сейчас PCM закрыт; отсутствие ELD не доказывает, что HDMI-звук
@@ -45,13 +47,36 @@
 
 ## Следующий шаг
 
-Пользователь устанавливает исправление `d3ec807` на homeserver после
-review и проверяет `uxplay-home --audio-backend alsa --alsa-device
-plughw:CARD=PCH,DEV=3 --restart-on-failure 0`: ELD/DRM до и после старта,
-фактический звук и реакцию на остановку. Без этих данных не вводить
-автоматический modeset и не закрывать UX-010. Затем вернуться к UX-009/UX-001.
+Пользователь с sudo временно останавливает `display-manager.service` на
+homeserver и повторяет mirroring с текущим `uxplay-home` (UX-011). Если отказ
+KMS исчезнет, установить `multi-user.target` по умолчанию без GUI/autologin и
+проверить после reboot. HA не менять: `hassio-supervisor`, Docker и containerd
+принадлежат `multi-user.target`. Независимо восстановить `modetest` (UX-009)
+перед матрицей FPS, затем проверить UX-010/UX-001.
 
 ## Журнал задач
+
+### 2026-11-29 — Подготовка headless-проверки KMS и регрессия 60 Hz
+
+- **Установлено анализом:** `develop`, база `f47b1b1`; активный
+  `display-manager.service` — static/alias `gdm.service`, графическая сессия
+  GDM Wayland на `seat0`. Вывод `master` и текущего launcher одинаково использует
+  `kmssink`; native video renderer не менялся. Владение DRM master GDM пока
+  не доказано. HA Supervisor, Docker и containerd активны в `multi-user.target`;
+  пользователь разрешил headless без GUI/autologin. Обнаружена отдельная
+  регрессия UX-009: в `be18951` был `modetest`-путь, исчез в `609e5d0`;
+  `modetest` на сервере видит 1080p60, текущий профиль UxPlay — `AVC:1080,0`.
+- **Проверки:** read-only `systemctl get-default/show/cat`, `loginctl`, `ps`,
+  `modetest -p`, checksum установленного launcher на homeserver и
+  `git diff master..develop`/`git show` локально;
+  runtime-тесты и сборки в этом анализе не запускались. Службы/HA не менялись.
+- **Осталось:** UX-011 (контрольный тест без GDM и звук/видео), UX-009 (частота),
+  UX-010 (cold-start) и UX-001. Одна только ошибка `EACCES` не идентифицирует
+  DRM master и не доказывает регрессию native-кода.
+- **Review:** ожидает review архитектора по результатам аппаратной проверки.
+- **Следующий шаг:** пользователь с sudo останавливает только display manager,
+  повторяет AirPlay и возвращает результат; при успехе фиксирует
+  `multi-user.target`. Исполнитель затем правит UX-009 отдельно.
 
 ### 2026-11-29 — Явный ALSA device при ELD=0 (UX-010)
 
