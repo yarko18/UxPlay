@@ -79,6 +79,7 @@ alsa_pcm_status=""
 decoder=""
 decoder_description="unavailable"
 decoder_args=()
+decoder_max_short_side=0
 runtime_errors=()
 child_pid=""
 
@@ -149,45 +150,90 @@ alsa_status_from_eld() {
         "$asound_root" "$card_number" "$pcm_device"
 }
 
+use_v4l2_decoder() {
+    decoder="v4l2h264dec"
+    decoder_description="Raspberry Pi V4L2 H.264 hardware decoder"
+    decoder_args=(-v4l2 -vc identity -bt709 -srgb no)
+    decoder_max_short_side=1080
+}
+
+use_vaapi_decoder() {
+    local decoder_name="$1"
+    local decoder_description_text="${2:-VA H.264 hardware decoder}"
+    decoder="$decoder_name"
+    decoder_description="$decoder_description_text"
+    decoder_args=(-vd "$decoder")
+    decoder_max_short_side=0
+}
+
+use_software_decoder() {
+    decoder="avdec_h264"
+    decoder_description="software H.264 decoder"
+    decoder_args=(-avdec)
+    decoder_max_short_side=0
+}
+
 select_decoder() {
     decoder_args=()
+    decoder_max_short_side=0
     case "$decoder_request" in
         auto)
-            if gst-inspect-1.0 vah264dec >/dev/null 2>&1; then
-                decoder="vah264dec"
-                decoder_description="Intel/VA H.264 hardware decoder"
-                decoder_args=(-vd "$decoder")
+            if [[ "$(uname -m)" == "aarch64" ]] && \
+               gst-inspect-1.0 v4l2h264dec >/dev/null 2>&1; then
+                use_v4l2_decoder
+            elif gst-inspect-1.0 vah264dec >/dev/null 2>&1; then
+                use_vaapi_decoder vah264dec "Intel/VA H.264 hardware decoder"
             elif gst-inspect-1.0 vaapih264dec >/dev/null 2>&1; then
-                decoder="vaapih264dec"
-                decoder_description="VA-API H.264 hardware decoder"
-                decoder_args=(-vd "$decoder")
+                use_vaapi_decoder vaapih264dec "VA-API H.264 hardware decoder"
             elif gst-inspect-1.0 avdec_h264 >/dev/null 2>&1; then
-                decoder="avdec_h264"
-                decoder_description="software H.264 decoder"
-                decoder_args=(-avdec)
+                use_software_decoder
             else
                 decoder=""
                 decoder_description="no H.264 decoder found"
+                decoder_args=()
+                decoder_max_short_side=0
             fi
             ;;
         avdec_h264)
             if gst-inspect-1.0 avdec_h264 >/dev/null 2>&1; then
-                decoder="avdec_h264"
+                use_software_decoder
                 decoder_description="software H.264 decoder (forced)"
-                decoder_args=(-avdec)
             else
                 decoder=""
                 decoder_description="requested avdec_h264 is unavailable"
+                decoder_args=()
+                decoder_max_short_side=0
+            fi
+            ;;
+        v4l2h264dec)
+            if gst-inspect-1.0 v4l2h264dec >/dev/null 2>&1; then
+                use_v4l2_decoder
+                decoder_description="Raspberry Pi V4L2 H.264 hardware decoder (forced)"
+            else
+                decoder=""
+                decoder_description="requested v4l2h264dec is unavailable"
+                decoder_args=()
+                decoder_max_short_side=0
             fi
             ;;
         *)
             if gst-inspect-1.0 "$decoder_request" >/dev/null 2>&1; then
                 decoder="$decoder_request"
-                decoder_description="$decoder_request (forced)"
-                decoder_args=(-vd "$decoder")
+                case "$decoder_request" in
+                    vah264dec|vaapih264dec)
+                        use_vaapi_decoder "$decoder_request" "$decoder_request (forced)"
+                        ;;
+                    *)
+                        decoder_description="$decoder_request (forced)"
+                        decoder_args=(-vd "$decoder")
+                        decoder_max_short_side=0
+                        ;;
+                esac
             else
                 decoder=""
                 decoder_description="requested $decoder_request is unavailable"
+                decoder_args=()
+                decoder_max_short_side=0
             fi
             ;;
     esac
@@ -455,6 +501,12 @@ while true; do
     fi
 
     hls_max="$(highest_video_level "$display_max_short_side")"
+    if ((decoder_max_short_side > 0)); then
+        decoder_level="$(highest_video_level "$decoder_max_short_side")"
+        if ((decoder_level > 0 && hls_max > decoder_level)); then
+            hls_max="$decoder_level"
+        fi
+    fi
     if ((hls_max == 0)); then
         echo "The connected display has no supported video mode." >&2
         exit 1
