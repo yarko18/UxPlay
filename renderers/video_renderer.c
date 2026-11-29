@@ -166,6 +166,8 @@ struct video_renderer_s {
     GstElement *pipeline;
     GstElement *textsrc;
     GstElement *videosink;
+    GstElement *playbin_videosink;
+    GstElement *playbin_audiosink;
     GstBus *bus;
     const char *codec;
     int id;
@@ -392,6 +394,8 @@ void video_renderer_init(logger_t *render_logger, const char *server_name, video
         renderer_type[i]->bus = NULL;
         renderer_type[i]->appsrc = NULL;
         renderer_type[i]->videosink = NULL;
+        renderer_type[i]->playbin_videosink = NULL;
+        renderer_type[i]->playbin_audiosink = NULL;
         renderer_type[i]->textsrc = NULL;
         renderer_type[i]->uri = NULL;
         renderer_type[i]->eos = FALSE;
@@ -420,7 +424,11 @@ void video_renderer_init(logger_t *render_logger, const char *server_name, video
                     logger_log(logger, LOGGER_ERR, "video_renderer_init: failed to create playbin_videosink");
                 } else {
                     logger_log(logger, LOGGER_DEBUG, "video_renderer_init: create playbin_videosink at %p", playbin_videosink);
+                    /* Keep a caller-owned reference: playbin/playsink may
+                     * consume the bin's initial floating reference. */
+                    gst_object_ref_sink(playbin_videosink);
                     g_object_set(G_OBJECT (renderer_type[i]->pipeline), "video-sink", playbin_videosink, NULL);
+                    renderer_type[i]->playbin_videosink = gst_object_ref(playbin_videosink);
                     gst_object_unref(playbin_videosink);
                 }
             }
@@ -433,8 +441,10 @@ void video_renderer_init(logger_t *render_logger, const char *server_name, video
                     logger_log(logger, LOGGER_DEBUG,
                                "video_renderer_init: HLS audio sink is \"%s\"",
                                audiosink);
+                    gst_object_ref_sink(playbin_audiosink);
                     g_object_set(G_OBJECT(renderer_type[i]->pipeline),
                                  "audio-sink", playbin_audiosink, NULL);
+                    renderer_type[i]->playbin_audiosink = gst_object_ref(playbin_audiosink);
                     gst_object_unref(playbin_audiosink);
                 }
             }
@@ -860,6 +870,14 @@ static void video_renderer_destroy_instance(video_renderer_t *renderer) {
         if (renderer->videosink) {
             gst_object_unref (renderer->videosink);
             renderer->videosink = NULL;
+        }
+        if (renderer->playbin_videosink) {
+            gst_object_unref (renderer->playbin_videosink);
+            renderer->playbin_videosink = NULL;
+        }
+        if (renderer->playbin_audiosink) {
+            gst_object_unref (renderer->playbin_audiosink);
+            renderer->playbin_audiosink = NULL;
         }
         if (renderer->textsrc) {
             gst_object_unref (renderer->textsrc);

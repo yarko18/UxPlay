@@ -465,10 +465,13 @@ CPU architectures:
 The aliases `aarch64` and `x86_64` are accepted. `compile_linux.sh` is the
 single build entry point; packages are written to `dist/`.
 
-The AMD64 package includes `uxplay-home`, a headless launcher which may start
-before HDMI is connected. It waits for DRM/ELD hot-plug and restarts only
-UxPlay when the display is disconnected and reconnected; the computer does
-not need to be rebooted. See `scripts/linux-amd64/README-HOMESERVER.md`.
+Both packages include the architecture-aware `uxplay-home` headless launcher,
+which may start before HDMI is connected. It waits for DRM/ELD hot-plug,
+selects an available hardware or software H.264 decoder, and restarts only
+UxPlay after display/audio changes or an unexpected receiver failure; the
+computer does not need to be rebooted. The ARM64 package uses the V4L2 decoder
+when it is available. See `scripts/linux-amd64/README-HOMESERVER.md` and
+`scripts/raspberry/README-RASPBERRY.md`.
 
 ### Building on non-Debian Linux and \*BSD
 

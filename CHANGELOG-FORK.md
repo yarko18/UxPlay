@@ -15,4 +15,12 @@
   when Safari also advertises the same soundtrack as an AirPlay ALAC stream.
 - Added `uxplay-home` for Raspberry Pi OS Lite/KMS with HDMI and decoder
   diagnostics, automatic quality selection, hardware H.264, HDMI audio, and
-  bounded per-run logging.
+  persistent append-only logging.
+- Unified the ARM64 and AMD64 home launchers, including cold-start HDMI waiting,
+  display-specific 30/60 fps limits, and automatic V4L2/VA/software decoder
+  selection.
+- Made `uxplay-home` wait for a busy HDMI PCM, recover if another process takes
+  it, and automatically restart UxPlay after unexpected receiver failures.
+- Replaced the unavailable AMD64 `kms++-utils` dependency with Debian
+  `libdrm-tests`; read progressive refresh modes for the selected connector
+  through `modetest`, keeping `kmsprint` as a Raspberry Pi fallback.

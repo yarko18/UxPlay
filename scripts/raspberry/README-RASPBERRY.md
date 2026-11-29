@@ -54,10 +54,11 @@ uxplay-home
 ```
 
 At every start, the launcher reads the connected display's EDID/KMS modes,
-the currently active HDMI mode, and the GStreamer H.264 decoder. It prints a
-240p/360p/480p/720p/1080p availability table for 30 and 60 fps and restricts
-AirPlay to the highest mode supported by both HDMI and the decoder. Run only
-the check without starting the receiver with:
+HDMI audio endpoint, and GStreamer H.264 decoder. It selects separate 30 fps
+and 60 fps HLS limits and restricts AirPlay to modes supported by both HDMI and
+the decoder. Mirroring uses 60 fps only when KMS advertises the selected
+resolution at 59 Hz or faster. Run only the check without starting the receiver
+with:
 
 ```sh
 uxplay-home --diagnose
@@ -65,8 +66,7 @@ uxplay-home --diagnose
 
 The EDID result describes the complete HDMI path (port, cable and display).
 A cable cannot be queried separately, so a marginal cable may still fail at a
-mode that the display advertises. Raspberry Pi 3 marks 1080p60 as experimental
-but leaves it enabled when HDMI advertises it.
+mode that the display advertises.
 
 The package installer configures HDMI as the global PipeWire output, disables
 the legacy analogue jack in WirePlumber, unmutes HDMI and sets its initial
@@ -74,12 +74,17 @@ volume to 100%. The rule is stored in
 `~/.config/wireplumber/wireplumber.conf.d/51-hdmi-audio.conf` and survives a
 reboot.
 
-It uses the hardware H.264 decoder, keeps the best eligible HLS variant,
-avoids the unstable V4L2 converter, enables the low-latency decoded-frame
-queue and advertises 60 fps. The launcher prints a short status summary in the
-terminal and writes UxPlay output to `uxplay.log`. The file is truncated on
-every start. In a writable package directory it is kept beside the launcher;
-the installed `/usr/local/bin/uxplay-home` command uses the current directory.
+It uses the V4L2 hardware H.264 decoder when available, keeps the best eligible
+HLS variant, avoids the unstable V4L2 converter, and enables the low-latency
+decoded-frame queue. The launcher prints a short status summary in the
+terminal and appends UxPlay output to `uxplay.log`, preserving earlier runs.
+In a writable package directory the log is kept beside the launcher; the
+installed `/usr/local/bin/uxplay-home` command uses the current directory.
+
+The launcher may start while HDMI is disconnected and waits for hot-plug. It
+also restarts UxPlay after an unexpected receiver failure. Use
+`--restart-on-failure 0` to disable that recovery, or change the default
+five-second delay with `--restart-delay-seconds`.
 
 YouTube HLS audio follows the track selected in the sender app. The receiver
 keeps the audio rendition marked `DEFAULT=YES` in the playlist instead of
@@ -90,12 +95,12 @@ Additional UxPlay arguments may be appended to the command. To choose another
 log path:
 
 ```sh
-UXPLAY_LOG_FILE=~/my-uxplay.log uxplay-home
+uxplay-home --log-file ~/my-uxplay.log
 ```
 
 For protocol diagnostics, use either `uxplay-home --debug` or `uxplay-home -g`.
 Both select UxPlay's `-d 1` level: debug messages are logged, while packet
-payload dumps are suppressed. `UXPLAY_DEBUG=1 uxplay-home` remains supported.
+payload dumps are suppressed.
 
 Raspberry Pi OS Desktop with Wayland:
 
