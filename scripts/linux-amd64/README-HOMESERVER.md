@@ -63,13 +63,31 @@ Start the receiver with debug logging:
 ./uxplay-home --debug
 ```
 
-The default video output is `kmssink`; the default audio output is the ALSA
-HDMI device selected from `/proc/asound/*/eld*`. Both may be overridden:
+The default video output is `kmssink`. The default `auto` audio backend prefers
+a reachable PulseAudio server with a usable default sink, then falls back to
+the ALSA HDMI device selected from `/proc/asound/*/eld*`. For a server whose
+default sink cannot be queried, successful connection alone does not confirm
+physical audio output. Both backends may be overridden:
 
 ```sh
 uxplay-home --video-sink glimagesink
 uxplay-home --alsa-device plughw:CARD=PCH,DEV=3
 ```
+
+With a connected display but invalid ELD, the automatic ALSA path waits for
+ELD. `--alsa-device` selects an explicit output even before ELD is valid;
+`--diagnose` reports the connector's `enabled` and DPMS status. To check the
+audio path without automatic restart on failure:
+
+```sh
+uxplay-home --audio-backend alsa --alsa-device plughw:CARD=PCH,DEV=3 --diagnose
+uxplay-home --audio-backend alsa --alsa-device plughw:CARD=PCH,DEV=3 --restart-on-failure 0
+```
+
+An explicit ALSA device is not checked for a foreign PCM owner. A `ready`
+diagnostic does not prove the TV will receive sound; check ELD and playback
+after UxPlay starts. The launcher does not change the KMS display mode or
+other processes' audio settings to make ELD valid.
 
 Useful controls:
 
