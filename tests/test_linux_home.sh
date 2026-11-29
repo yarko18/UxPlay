@@ -68,10 +68,17 @@ grep -q 'DRM display:  HDMI-A-1' "$test_root/diagnose.out"
 grep -q 'ALSA output: plughw:CARD=PCH,DEV=3' "$test_root/diagnose.out"
 grep -q 'Status:       ready' "$test_root/diagnose.out"
 
+printf 'disconnected\n' >"$test_root/drm/card0-HDMI-A-1/status"
 env "${common_env[@]}" \
     "$test_root/package/uxplay-home" \
     >"$test_root/launcher.out" 2>&1 &
 launcher_pid=$!
+
+sleep 2
+[[ ! -e "$test_root/starts" ]]
+grep -q 'Waiting for HDMI/DP hot-plug' "$test_root/launcher.out"
+
+printf 'connected\n' >"$test_root/drm/card0-HDMI-A-1/status"
 
 for _ in {1..10}; do
     [[ -r "$test_root/starts" ]] && \

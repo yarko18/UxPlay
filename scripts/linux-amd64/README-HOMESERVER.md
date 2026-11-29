@@ -33,6 +33,14 @@ connector and valid HDMI audio ELD, then starts UxPlay. If the cable is removed,
 the launcher stops only UxPlay, waits for the display to return, and starts it
 again with the new EDID. Rebooting the computer is not required.
 
+The automatically selected HDMI PCM must also be free. If another process
+(for example Home Assistant audio) owns it, the launcher waits instead of
+starting a receiver that cannot output sound. If another process takes the PCM
+while UxPlay is running, the launcher stops UxPlay and resumes automatically
+after the PCM is observed free on two consecutive polls. It never stops the
+other process or forces it to release PCM. This reduces retries during brief
+device closures; it does not reserve the device against other applications.
+
 The launcher can be used directly from the extracted package:
 
 ```sh
@@ -69,6 +77,13 @@ Useful controls:
 - `UXPLAY_DISPLAY_POLL_SECONDS=2` changes the hot-plug polling interval.
 - `UXPLAY_LOG_FILE=~/uxplay.log` selects the append-only log file.
 - `UXPLAY_DECODER=avdec_h264` forces software H.264 decoding.
+- `UXPLAY_RESTART_ON_FAILURE=0` disables automatic restart after an unexpected
+  UxPlay exit. It is enabled by default.
+- `UXPLAY_RESTART_DELAY_SECONDS=5` changes the delay before that restart.
+
+The launcher derives separate 30 fps and 60 fps HLS limits from the display
+modes reported by DRM/KMS. Mirroring uses 60 fps only when the selected
+resolution is advertised at 59 Hz or faster; otherwise it uses 30 fps.
 
 KMS output requires access to `/dev/dri/card*`; ALSA output requires access to
 `/dev/snd/*`. The service user therefore normally belongs to the `video`,

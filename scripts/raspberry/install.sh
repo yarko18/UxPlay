@@ -43,7 +43,7 @@ sudo install -m 0644 \
     "$package_dir/lib/uxplay/libplist-2.0.so.3" \
     /usr/local/lib/uxplay/libplist-2.0.so.3
 sudo install -m 0755 "$package_dir/bin/uxplay" /usr/local/bin/uxplay
-sudo install -m 0755 "$package_dir/run_raspberry_home.sh" /usr/local/bin/uxplay-home
+sudo install -m 0755 "$package_dir/uxplay-home" /usr/local/bin/uxplay-home
 
 wireplumber_dir="${XDG_CONFIG_HOME:-$HOME/.config}/wireplumber/wireplumber.conf.d"
 install -d -m 0755 "$wireplumber_dir"
