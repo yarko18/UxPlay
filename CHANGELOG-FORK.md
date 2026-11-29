@@ -21,3 +21,6 @@
   selection.
 - Made `uxplay-home` wait for a busy HDMI PCM, recover if another process takes
   it, and automatically restart UxPlay after unexpected receiver failures.
+- Replaced the unavailable AMD64 `kms++-utils` dependency with Debian
+  `libdrm-tests`; read progressive refresh modes for the selected connector
+  through `modetest`, keeping `kmsprint` as a Raspberry Pi fallback.

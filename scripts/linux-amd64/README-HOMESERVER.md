@@ -84,6 +84,9 @@ Useful controls:
 The launcher derives separate 30 fps and 60 fps HLS limits from the display
 modes reported by DRM/KMS. Mirroring uses 60 fps only when the selected
 resolution is advertised at 59 Hz or faster; otherwise it uses 30 fps.
+The Debian package `libdrm-tests` supplies `modetest` for this read-only query.
+`kms++-utils` is not required on AMD64. Without either `modetest` or `kmsprint`,
+the launcher conservatively selects 30 fps and does not advertise 60 fps HLS.
 
 KMS output requires access to `/dev/dri/card*`; ALSA output requires access to
 `/dev/snd/*`. The service user therefore normally belongs to the `video`,

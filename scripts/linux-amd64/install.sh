@@ -64,7 +64,7 @@ EOF
         gstreamer1.0-tools \
         gstreamer1.0-vaapi \
         intel-media-va-driver \
-        kms++-utils \
+        libdrm-tests \
         libgstreamer1.0-0 \
         libssl3
 fi
