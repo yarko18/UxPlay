@@ -225,13 +225,13 @@ validate_runtime() {
             )
         fi
     fi
-    if [[ "$require_hdmi_audio" == "1" ]] && \
+    if { [[ "$require_hdmi_audio" == "1" ]] || [[ -n "$alsa_device" ]]; } && \
        ! gst-inspect-1.0 alsasink >/dev/null 2>&1; then
         runtime_errors+=(
             "alsasink is unavailable (Debian package: gstreamer1.0-alsa)"
         )
     fi
-    if [[ "$require_hdmi_audio" == "1" && \
+    if [[ -n "$alsa_device" && \
           -z "${UXPLAY_ALSA_DEVICE:-}" && \
           -r "$alsa_pcm_status" ]]; then
         audio_state="$(awk -F ': *' '$1 == "state" { print $2; exit }' \
