@@ -167,8 +167,11 @@ if(BUILD_REGRESSION_TESTS)
     if(DBUS_FOUND)
         target_link_libraries(test_hls_preparation ${DBUS_LIBRARY})
     endif()
+    add_executable(test_hls_sink_lifetime tests/test_hls_sink_lifetime.c)
+    target_link_libraries(test_hls_sink_lifetime renderers airplay)
     add_test(NAME hls_preparation COMMAND test_hls_preparation)
-    set_tests_properties(hls_preparation PROPERTIES
+    add_test(NAME hls_sink_lifetime COMMAND test_hls_sink_lifetime)
+    set_tests_properties(hls_preparation hls_sink_lifetime PROPERTIES
         ENVIRONMENT "G_DEBUG=fatal-criticals" TIMEOUT 30)
 endif()
 install( FILES uxplay.1 DESTINATION ${CMAKE_INSTALL_MANDIR}/man1 )
