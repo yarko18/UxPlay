@@ -52,6 +52,30 @@ commit (UX-001/UX-006), затем передать результаты арх�
 
 ## Журнал задач
 
+### 2026-11-29 — CLI-флаги и backend PulseAudio для uxplay-home
+
+- **Реализовано:** runtime-конфигурация переведена с `UXPLAY_*` на CLI-флаги
+  (`--audio-backend`, `--pulse-server`, `--alsa-device`, `--video-sink`,
+  `--decoder`, `--require-hdmi-audio`, `--display-poll-seconds`,
+  `--restart-on-failure`, `--restart-delay-seconds`, `--drm-root`,
+  `--asound-root`, `--dri-root`, `--log-file`, `--debug`, `--diagnose`,
+  `--no-wait`, `--help`). Неизвестные аргументы теперь ошибка.
+  Добавлен выбор backend `auto|pulse|alsa`; `pulse` не ждёт ALSA PCM,
+  `auto` ищет доступные PulseAudio-серверы и при необходимости запрашивает
+  выбор или откатывается на ALSA. Добавлены функции проверки PulseAudio
+  через `gst-launch` и `pactl`/`wpctl`.
+- **Проверки:** `bash -n uxplay-home` и все `tests/test_linux_home*.sh` — PASS,
+  каждый тест запущен дважды. Новые тесты покрывают CLI-флаги, PulseAudio
+  backend, fallback на ALSA и ошибку неизвестного аргумента.
+- **Осталось:** UX-001…UX-009. Доступность HA system PulseAudio для обычного
+  пользователя не подтверждена; на homeserver доступен только пользовательский
+  PipeWire с `Dummy Output`. Требуется проверка socket/прав при включённом HA audio.
+- **Review:** самопроверка основным агентом; независимое review не выполнено.
+- **Следующий шаг:** пользователь обновляет пакет/launcher, проверяет
+  `uxplay-home --diagnose`, затем при необходимости настраивает доступ к
+  HA PulseAudio или использует `--audio-backend alsa`.
+
+
 ### 2026-11-29 — Исправление зависимости AMD64 installer (UX-009)
 
 - **Реализовано:** на базе `783ddcf` обязательный `kms++-utils` заменён на

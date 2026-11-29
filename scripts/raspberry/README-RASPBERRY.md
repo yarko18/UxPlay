@@ -82,9 +82,9 @@ In a writable package directory the log is kept beside the launcher; the
 installed `/usr/local/bin/uxplay-home` command uses the current directory.
 
 The launcher may start while HDMI is disconnected and waits for hot-plug. It
-also restarts UxPlay after an unexpected receiver failure. Set
-`UXPLAY_RESTART_ON_FAILURE=0` to disable that recovery, or change the default
-five-second delay with `UXPLAY_RESTART_DELAY_SECONDS`.
+also restarts UxPlay after an unexpected receiver failure. Use
+`--restart-on-failure 0` to disable that recovery, or change the default
+five-second delay with `--restart-delay-seconds`.
 
 YouTube HLS audio follows the track selected in the sender app. The receiver
 keeps the audio rendition marked `DEFAULT=YES` in the playlist instead of
@@ -95,12 +95,12 @@ Additional UxPlay arguments may be appended to the command. To choose another
 log path:
 
 ```sh
-UXPLAY_LOG_FILE=~/my-uxplay.log uxplay-home
+uxplay-home --log-file ~/my-uxplay.log
 ```
 
 For protocol diagnostics, use either `uxplay-home --debug` or `uxplay-home -g`.
 Both select UxPlay's `-d 1` level: debug messages are logged, while packet
-payload dumps are suppressed. `UXPLAY_DEBUG=1 uxplay-home` remains supported.
+payload dumps are suppressed.
 
 Raspberry Pi OS Desktop with Wayland:
 

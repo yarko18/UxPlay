@@ -67,19 +67,20 @@ The default video output is `kmssink`; the default audio output is the ALSA
 HDMI device selected from `/proc/asound/*/eld*`. Both may be overridden:
 
 ```sh
-UXPLAY_VIDEO_SINK=glimagesink uxplay-home
-UXPLAY_ALSA_DEVICE=plughw:CARD=PCH,DEV=3 uxplay-home
+uxplay-home --video-sink glimagesink
+uxplay-home --alsa-device plughw:CARD=PCH,DEV=3
 ```
 
 Useful controls:
 
-- `UXPLAY_REQUIRE_HDMI_AUDIO=0` allows a display with no HDMI audio ELD.
-- `UXPLAY_DISPLAY_POLL_SECONDS=2` changes the hot-plug polling interval.
-- `UXPLAY_LOG_FILE=~/uxplay.log` selects the append-only log file.
-- `UXPLAY_DECODER=avdec_h264` forces software H.264 decoding.
-- `UXPLAY_RESTART_ON_FAILURE=0` disables automatic restart after an unexpected
+- `--require-hdmi-audio 0` allows a display with no HDMI audio ELD.
+- `--display-poll-seconds 2` changes the hot-plug polling interval.
+- `--log-file ~/uxplay.log` selects the append-only log file.
+- `--decoder avdec_h264` forces software H.264 decoding.
+- `--audio-backend pulse --pulse-server URI` uses PulseAudio when available.
+- `--restart-on-failure 0` disables automatic restart after an unexpected
   UxPlay exit. It is enabled by default.
-- `UXPLAY_RESTART_DELAY_SECONDS=5` changes the delay before that restart.
+- `--restart-delay-seconds 5` changes the delay before that restart.
 
 The launcher derives separate 30 fps and 60 fps HLS limits from the display
 modes reported by DRM/KMS. Mirroring uses 60 fps only when the selected

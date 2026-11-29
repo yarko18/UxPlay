@@ -56,15 +56,15 @@ printf 'closed\n' >"$test_root/asound/card0/pcm3p/sub0/status"
 
 env \
     PATH="$test_root/tools:$PATH" \
-    UXPLAY_DRM_ROOT="$test_root/drm" \
-    UXPLAY_DRI_ROOT="$test_root/dri" \
-    UXPLAY_ASOUND_ROOT="$test_root/asound" \
-    UXPLAY_DISPLAY_POLL_SECONDS=1 \
-    UXPLAY_RESTART_DELAY_SECONDS=1 \
     UXPLAY_FAKE_STARTS="$test_root/starts" \
     UXPLAY_FAKE_FAILED="$test_root/failed" \
-    UXPLAY_LOG_FILE="$test_root/uxplay.log" \
     "$test_root/package/uxplay-home" \
+    --drm-root "$test_root/drm" \
+    --dri-root "$test_root/dri" \
+    --asound-root "$test_root/asound" \
+    --display-poll-seconds 1 \
+    --restart-delay-seconds 1 \
+    --log-file "$test_root/uxplay.log" \
     >"$test_root/launcher.out" 2>&1 &
 launcher_pid=$!
 
