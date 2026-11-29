@@ -339,6 +339,49 @@ alsa_status_from_eld() {
         "$asound_root" "$card_number" "$pcm_device"
 }
 
+alsa_status_from_explicit_device() {
+    local device="$1"
+    local card_spec="" pcm_device="" card_number="" candidate field
+    local -a fields
+
+    case "$device" in
+        hw:*|plughw:*) ;;
+        *) return 1 ;;
+    esac
+    device="${device#plughw:}"
+    device="${device#hw:}"
+    IFS=',' read -r -a fields <<<"$device"
+    for field in "${fields[@]}"; do
+        case "$field" in
+            CARD=*) card_spec="${field#CARD=}" ;;
+            DEV=*) pcm_device="${field#DEV=}" ;;
+            *[!0-9]*) ;;
+            *)
+                if [[ -z "$card_spec" ]]; then
+                    card_spec="$field"
+                elif [[ -z "$pcm_device" ]]; then
+                    pcm_device="$field"
+                fi
+                ;;
+        esac
+    done
+    [[ -n "$card_spec" && "$pcm_device" =~ ^[0-9]+$ ]] || return 1
+    if [[ "$card_spec" =~ ^[0-9]+$ ]]; then
+        card_number="$card_spec"
+    else
+        for candidate in "$asound_root"/card*/id; do
+            [[ -r "$candidate" ]] || continue
+            [[ "$(<"$candidate")" == "$card_spec" ]] || continue
+            card_number="${candidate%/id}"
+            card_number="${card_number##*card}"
+            break
+        done
+    fi
+    [[ -n "$card_number" ]] || return 1
+    printf '%s/card%s/pcm%sp/sub0/status\n' \
+        "$asound_root" "$card_number" "$pcm_device"
+}
+
 alsa_pcm_state_value() {
     local first_line
 
@@ -370,7 +413,6 @@ alsa_pcm_has_foreign_owner() {
 
 alsa_pcm_available() {
     [[ -z "$alsa_device" ]] && return 0
-    [[ -n "$alsa_device_requested" ]] && return 0
     [[ ! -r "$alsa_pcm_status" ]] && return 0
     [[ "$(alsa_pcm_state_value)" == "closed" ]]
 }
@@ -577,6 +619,9 @@ refresh_hardware() {
     monitor_name="unavailable"
     alsa_device="$alsa_device_requested"
     alsa_pcm_status=""
+    if [[ -n "$alsa_device_requested" ]]; then
+        alsa_pcm_status="$(alsa_status_from_explicit_device "$alsa_device_requested" || true)"
+    fi
 
     for candidate in "$dri_root"/card*; do
         [[ -e "$candidate" ]] || continue
@@ -638,7 +683,7 @@ refresh_hardware() {
                     display_60_short_side="$mode_short_side"
                 fi
             fi
-        done < <(kmsprint --device="$drm_device" -m 2>/dev/null)
+        done < <(display_modes_with_refresh)
     fi
 
     for candidate in "$asound_root"/card*/eld*; do
@@ -672,9 +717,12 @@ pulse_socket_candidates() {
         /var/run/pulse/native; do
         [[ -S "$socket" ]] && printf '%s\n' "$socket"
     done
-    while IFS= read -r socket; do
+    for socket in \
+        /run/user/*/pulse/native \
+        /tmp/pulse-*/native \
+        /usr/share/hassio/audio/external/pulse.sock; do
         [[ -S "$socket" ]] && printf '%s\n' "$socket"
-    done < <(find /run /var/run /tmp -maxdepth 4 -type s -name native 2>/dev/null)
+    done
 }
 
 gst_pulse_test() {
@@ -1070,7 +1118,7 @@ while true; do
             hotplug_restart=true
             break
         fi
-        if [[ "$audio_backend" == "alsa" && -z "$alsa_device_requested" && -r "$alsa_pcm_status" ]]; then
+        if [[ "$audio_backend" == "alsa" && -r "$alsa_pcm_status" ]]; then
             pcm_state="$(alsa_pcm_state_value)"
             pcm_owner="$(alsa_pcm_owner_value)"
             if [[ "$pcm_state" != "closed" ]] && alsa_pcm_has_foreign_owner "$pcm_owner"; then

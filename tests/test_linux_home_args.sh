@@ -3,7 +3,9 @@ set -euo pipefail
 
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 test_root="$(mktemp -d /tmp/uxplay-linux-home-args-test.XXXXXX)"
-cleanup() { rm -rf -- "$test_root"; }
+pulse_a="$(mktemp -d /tmp/pulse-uxplay-test-a.XXXXXX)"
+pulse_b="$(mktemp -d /tmp/pulse-uxplay-test-b.XXXXXX)"
+cleanup() { rm -rf -- "$test_root" "$pulse_a" "$pulse_b"; }
 trap cleanup EXIT
 
 mkdir -p \
@@ -34,8 +36,10 @@ chmod 0755 "$test_root/tools/gst-inspect-1.0"
 cat >"$test_root/tools/gst-launch-1.0" <<'INNER_EOF'
 #!/usr/bin/env bash
 if [[ "$*" == *"pulsesink"* ]]; then
-    [[ -e "$UXPLAY_TEST_PULSE_AVAILABLE" ]] || exit 1
-    exit 0
+    case "$*" in
+        *"/tmp/pulse-uxplay-test"*) exit 0 ;;
+        *) [[ -e "$UXPLAY_TEST_PULSE_AVAILABLE" ]] || exit 1; exit 0 ;;
+    esac
 fi
 exit 1
 INNER_EOF
@@ -100,7 +104,7 @@ grep -q -- '-as alsasink device=plughw:CARD=PCH,DEV=3' "$test_root/args-auto"
 
 # Multiple PulseAudio servers require an explicit choice in noninteractive mode.
 touch "$test_root/pulse.available"
-python3 - "$test_root/pulse1/native" "$test_root/pulse2/native" <<'PY'
+python3 - "$pulse_a/native" "$pulse_b/native" <<'PY'
 import os, socket, sys
 for path in sys.argv[1:]:
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -117,7 +121,7 @@ env PATH="$test_root/tools:$PATH" \
     UXPLAY_TEST_PULSE_AVAILABLE="$test_root/pulse.available" \
     "$test_root/package/uxplay-home" "${base_args[@]}" \
     --audio-backend auto \
-    >"$test_root/multiple.out" 2>&1
+    >"$test_root/multiple.out" 2>&1 < /dev/null
 status=$?
 set -e
 [[ "$status" -ne 0 ]]
