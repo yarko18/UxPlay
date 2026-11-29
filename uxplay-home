@@ -22,6 +22,8 @@ poll_seconds="${UXPLAY_DISPLAY_POLL_SECONDS:-2}"
 require_hdmi_audio="${UXPLAY_REQUIRE_HDMI_AUDIO:-1}"
 video_sink="${UXPLAY_VIDEO_SINK:-kmssink}"
 decoder_request="${UXPLAY_DECODER:-auto}"
+restart_on_failure="${UXPLAY_RESTART_ON_FAILURE:-1}"
+restart_delay_seconds="${UXPLAY_RESTART_DELAY_SECONDS:-5}"
 drm_root="${UXPLAY_DRM_ROOT:-/sys/class/drm}"
 asound_root="${UXPLAY_ASOUND_ROOT:-/proc/asound}"
 dri_root="${UXPLAY_DRI_ROOT:-/dev/dri}"
@@ -34,8 +36,19 @@ if [[ "$require_hdmi_audio" != "0" && "$require_hdmi_audio" != "1" ]]; then
     echo "UXPLAY_REQUIRE_HDMI_AUDIO must be 0 or 1." >&2
     exit 2
 fi
+if [[ "$restart_on_failure" != "0" && "$restart_on_failure" != "1" ]]; then
+    echo "UXPLAY_RESTART_ON_FAILURE must be 0 or 1." >&2
+    exit 2
+fi
+if [[ ! "$restart_delay_seconds" =~ ^[1-9][0-9]*$ ]]; then
+    echo "UXPLAY_RESTART_DELAY_SECONDS must be a positive integer." >&2
+    exit 2
+fi
 
 debug=false
+if [[ "${UXPLAY_DEBUG:-0}" == "1" ]]; then
+    debug=true
+fi
 diagnose_only=false
 wait_for_display=true
 forward_args=()
@@ -82,6 +95,7 @@ decoder_args=()
 decoder_max_short_side=0
 runtime_errors=()
 child_pid=""
+audio_waiting_for_release=false
 
 min_int() {
     if (($1 < $2)); then
@@ -150,9 +164,47 @@ alsa_status_from_eld() {
         "$asound_root" "$card_number" "$pcm_device"
 }
 
+alsa_pcm_state_value() {
+    local first_line
+
+    [[ -r "$alsa_pcm_status" ]] || {
+        printf 'unavailable\n'
+        return
+    }
+    first_line="$(sed -n '1p' "$alsa_pcm_status")"
+    if [[ "$first_line" == "closed" ]]; then
+        printf 'closed\n'
+        return
+    fi
+    awk -F ': *' '$1 == "state" { print $2; found = 1; exit }
+        END { if (!found) print "unknown" }' "$alsa_pcm_status"
+}
+
+alsa_pcm_owner_value() {
+    [[ -r "$alsa_pcm_status" ]] || return 0
+    awk -F '[[:space:]]*:[[:space:]]*' \
+        '$1 == "owner_pid" { print $2; exit }' "$alsa_pcm_status"
+}
+
+alsa_pcm_has_foreign_owner() {
+    local owner="$1"
+
+    # ALSA records the opening thread's ID, which need not equal the main PID.
+    # Missing/vanished owners do not establish a conflict with another process.
+    [[ "$owner" =~ ^[1-9][0-9]*$ && -d "/proc/$owner" ]] || return 1
+    [[ "$owner" != "$child_pid" && ! -d "/proc/$child_pid/task/$owner" ]]
+}
+
+alsa_pcm_available() {
+    [[ -z "$alsa_device" ]] && return 0
+    [[ -n "${UXPLAY_ALSA_DEVICE:-}" ]] && return 0
+    [[ ! -r "$alsa_pcm_status" ]] && return 0
+    [[ "$(alsa_pcm_state_value)" == "closed" ]]
+}
+
 use_v4l2_decoder() {
     decoder="v4l2h264dec"
-    decoder_description="Raspberry Pi V4L2 H.264 hardware decoder"
+    decoder_description="V4L2 H.264 hardware decoder"
     decoder_args=(-v4l2 -vc identity -bt709 -srgb no)
     decoder_max_short_side=1080
 }
@@ -208,7 +260,7 @@ select_decoder() {
         v4l2h264dec)
             if gst-inspect-1.0 v4l2h264dec >/dev/null 2>&1; then
                 use_v4l2_decoder
-                decoder_description="Raspberry Pi V4L2 H.264 hardware decoder (forced)"
+                decoder_description="V4L2 H.264 hardware decoder (forced)"
             else
                 decoder=""
                 decoder_description="requested v4l2h264dec is unavailable"
@@ -241,7 +293,7 @@ select_decoder() {
 
 validate_runtime() {
     local video_element="${video_sink%% *}"
-    local audio_owner audio_state drm_group
+    local drm_group
     runtime_errors=()
 
     if ! command -v gst-inspect-1.0 >/dev/null 2>&1; then
@@ -278,20 +330,6 @@ validate_runtime() {
             "alsasink is unavailable (Debian package: gstreamer1.0-alsa)"
         )
     fi
-    if [[ -n "$alsa_device" && \
-          -z "${UXPLAY_ALSA_DEVICE:-}" && \
-          -r "$alsa_pcm_status" ]]; then
-        audio_state="$(awk -F ': *' '$1 == "state" { print $2; exit }' \
-            "$alsa_pcm_status")"
-        if [[ -n "$audio_state" && "$audio_state" != "closed" ]]; then
-            audio_owner="$(awk -F ': *' '$1 == "owner_pid" { print $2; exit }' \
-                "$alsa_pcm_status")"
-            runtime_errors+=(
-                "HDMI PCM is already in use (state: $audio_state, owner PID: ${audio_owner:-unknown})"
-            )
-        fi
-    fi
-
     ((${#runtime_errors[@]} == 0))
 }
 
@@ -335,6 +373,15 @@ refresh_hardware() {
     alsa_device="${UXPLAY_ALSA_DEVICE:-}"
     alsa_pcm_status=""
 
+    # DRM devices exist even while every connector is disconnected.  Keep one
+    # available for the runtime permission check so a cold start can wait for
+    # HDMI instead of failing before the hot-plug loop starts.
+    for candidate in "$dri_root"/card*; do
+        [[ -e "$candidate" ]] || continue
+        drm_device="$candidate"
+        break
+    done
+
     for candidate in \
         "$drm_root"/card*-HDMI-A-* \
         "$drm_root"/card*-DP-*; do
@@ -343,7 +390,9 @@ refresh_hardware() {
             connector="$candidate"
             drm_card="$(basename "$candidate")"
             drm_card="${drm_card%%-*}"
-            drm_device="$dri_root/$drm_card"
+            if [[ -e "$dri_root/$drm_card" ]]; then
+                drm_device="$dri_root/$drm_card"
+            fi
             display_name="$(basename "$candidate")"
             display_name="${display_name#card*-}"
             break
@@ -369,7 +418,8 @@ refresh_hardware() {
         done <"$connector/modes"
     fi
 
-    if command -v kmsprint >/dev/null 2>&1; then
+    if [[ -n "$connector" && -n "$drm_device" ]] && \
+       command -v kmsprint >/dev/null 2>&1; then
         while IFS= read -r mode_line; do
             if [[ "$mode_line" =~ ^[[:space:]]*[0-9]+[[:space:]]+([0-9]+)x([0-9]+)@([0-9]+([.][0-9]+)?) ]]; then
                 mode_width="${BASH_REMATCH[1]}"
@@ -380,7 +430,7 @@ refresh_hardware() {
                     display_60_short_side="$mode_short_side"
                 fi
             fi
-        done < <(kmsprint -m 2>/dev/null)
+        done < <(kmsprint --device="$drm_device" -m 2>/dev/null)
     fi
 
     for candidate in "$asound_root"/card*/eld*; do
@@ -408,11 +458,15 @@ hardware_ready() {
     [[ -n "$connector" && "$display_max_short_side" -gt 0 ]] || return 1
     [[ -n "$decoder" ]] || return 1
     if [[ "$require_hdmi_audio" == "1" ]]; then
-        [[ -n "$alsa_device" && ( -n "$eld_file" || -n "${UXPLAY_ALSA_DEVICE:-}" ) ]]
+        [[ -n "$alsa_device" && ( -n "$eld_file" || -n "${UXPLAY_ALSA_DEVICE:-}" ) ]] || return 1
     fi
+    alsa_pcm_available || return 1
+    return 0
 }
 
 print_capabilities() {
+    local pcm_owner
+
     printf '  Architecture: %s\n' "$(uname -m)"
     printf '  DRM display:  %s\n' "$display_name"
     if [[ -n "$drm_device" && -r "$drm_device" && -w "$drm_device" ]]; then
@@ -430,8 +484,12 @@ print_capabilities() {
     printf '  HDMI audio:  %s\n' "$monitor_name"
     printf '  ALSA output: %s\n' "${alsa_device:-unavailable}"
     if [[ -r "$alsa_pcm_status" ]]; then
-        printf '  ALSA PCM:    %s\n' \
-            "$(awk -F ': *' '$1 == "state" { print $2; exit }' "$alsa_pcm_status")"
+        printf '  ALSA PCM:    %s' "$(alsa_pcm_state_value)"
+        pcm_owner="$(alsa_pcm_owner_value)"
+        if [[ -n "$pcm_owner" ]]; then
+            printf ' (owner PID: %s)' "$pcm_owner"
+        fi
+        printf '\n'
     fi
     printf '  H.264:       %s\n' "$decoder_description"
     printf '  Video sink:  %s\n' "$video_sink"
@@ -439,15 +497,33 @@ print_capabilities() {
 
 wait_until_ready() {
     local previous_state=""
-    local state
+    local audio_free_device=""
+    local pcm_state state
 
     while true; do
         refresh_hardware
         if hardware_ready; then
-            return 0
+            if [[ "$audio_waiting_for_release" == true && \
+                  -r "$alsa_pcm_status" && "$wait_for_display" == true ]]; then
+                if [[ "$audio_free_device" == "$alsa_device" ]]; then
+                    audio_waiting_for_release=false
+                    return 0
+                fi
+                audio_free_device="$alsa_device"
+                printf 'HDMI PCM is free; confirming on the next poll before starting UxPlay.\n'
+            else
+                audio_waiting_for_release=false
+                return 0
+            fi
+        else
+            audio_free_device=""
+            if ! alsa_pcm_available; then
+                audio_waiting_for_release=true
+            fi
         fi
 
-        state="display=$display_name audio=${alsa_device:-unavailable} decoder=${decoder:-unavailable}"
+        pcm_state="$(alsa_pcm_state_value)"
+        state="display=$display_name audio=${alsa_device:-unavailable} pcm=$pcm_state decoder=${decoder:-unavailable}"
         if [[ "$state" != "$previous_state" ]]; then
             printf 'Waiting for HDMI/DP hot-plug (%s)\n' "$state"
             previous_state="$state"
@@ -500,30 +576,33 @@ while true; do
         exit 1
     fi
 
-    hls_max="$(highest_video_level "$display_max_short_side")"
+    hls_max_30="$(highest_video_level "$display_max_short_side")"
+    hls_max_60="$(highest_video_level "$display_60_short_side")"
     if ((decoder_max_short_side > 0)); then
         decoder_level="$(highest_video_level "$decoder_max_short_side")"
-        if ((decoder_level > 0 && hls_max > decoder_level)); then
-            hls_max="$decoder_level"
+        if ((decoder_level > 0 && hls_max_30 > decoder_level)); then
+            hls_max_30="$decoder_level"
+        fi
+        if ((decoder_level > 0 && hls_max_60 > decoder_level)); then
+            hls_max_60="$decoder_level"
         fi
     fi
-    if ((hls_max == 0)); then
+    if ((hls_max_30 == 0)); then
         echo "The connected display has no supported video mode." >&2
         exit 1
     fi
-    hls_60_level="$(highest_video_level "$display_60_short_side")"
     mirror_fps=30
-    if ((hls_60_level >= hls_max)); then
+    if ((hls_max_60 >= hls_max_30)); then
         mirror_fps=60
     fi
-    mirror_width="$(video_width_for_height "$hls_max")"
-    hls_profile="AVC:${hls_max},${hls_max};HEVC:0;VP9:0;AV1:0"
+    mirror_width="$(video_width_for_height "$hls_max_30")"
+    hls_profile="AVC:${hls_max_30},${hls_max_60};HEVC:0;VP9:0;AV1:0"
 
     uxplay_args=(
         -n "Home UxPlay" -nh
         -hls -hls-single
         -custom "$hls_profile"
-        -s "${mirror_width}x${hls_max}"
+        -s "${mirror_width}x${hls_max_30}"
         "${decoder_args[@]}"
         -vsync no -low-latency -fps "$mirror_fps"
         -vs "$video_sink"
@@ -578,6 +657,20 @@ while true; do
             hotplug_restart=true
             break
         fi
+        if [[ -z "${UXPLAY_ALSA_DEVICE:-}" && -r "$alsa_pcm_status" ]]; then
+            pcm_state="$(alsa_pcm_state_value)"
+            pcm_owner="$(alsa_pcm_owner_value)"
+            if [[ "$pcm_state" != "closed" ]] && alsa_pcm_has_foreign_owner "$pcm_owner"; then
+                printf 'HDMI audio was taken by another process; stopping UxPlay and waiting.\n'
+                printf 'HDMI audio owner changed to PID %s (state: %s): %s\n' \
+                    "${pcm_owner:-unknown}" "$pcm_state" \
+                    "$(date --iso-8601=seconds)" >>"$log_file"
+                kill -TERM "$child_pid" 2>/dev/null || true
+                audio_waiting_for_release=true
+                hotplug_restart=true
+                break
+            fi
+        fi
     done
 
     set +e
@@ -608,6 +701,13 @@ while true; do
         *)
             printf 'UxPlay exited with status %d. Check: %s\n' \
                 "$uxplay_status" "$log_file" >&2
+            printf 'UxPlay exited with status %d: %s\n' \
+                "$uxplay_status" "$(date --iso-8601=seconds)" >>"$log_file"
+            if [[ "$restart_on_failure" == "1" ]]; then
+                printf 'Restarting UxPlay in %s seconds.\n' "$restart_delay_seconds" >&2
+                sleep "$restart_delay_seconds"
+                continue
+            fi
             ;;
     esac
     exit "$uxplay_status"
