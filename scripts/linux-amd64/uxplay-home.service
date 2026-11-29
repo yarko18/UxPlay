@@ -1,0 +1,18 @@
+[Unit]
+Description=UxPlay Home AirPlay receiver
+After=network-online.target hassio-supervisor.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=yarko
+Group=yarko
+SupplementaryGroups=video render audio
+WorkingDirectory=/home/yarko
+ExecStart=/usr/local/bin/uxplay-home
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target

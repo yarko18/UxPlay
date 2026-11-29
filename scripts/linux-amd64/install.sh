@@ -75,6 +75,11 @@ sudo install -m 0644 \
     /usr/local/lib/uxplay/libplist-2.0.so.3
 sudo install -m 0755 "$package_dir/bin/uxplay" /usr/local/bin/uxplay
 sudo install -m 0755 "$package_dir/uxplay-home" /usr/local/bin/uxplay-home
+sudo install -m 0644 \
+    "$package_dir/uxplay-home.service" \
+    /etc/systemd/system/uxplay-home.service
+sudo systemctl daemon-reload
+sudo systemctl enable uxplay-home.service
 
 if ldd /usr/local/bin/uxplay | grep -q 'not found'; then
     echo "UxPlay still has unresolved shared-library dependencies:" >&2
@@ -84,6 +89,7 @@ fi
 
 echo "Installed /usr/local/bin/uxplay"
 echo "Installed /usr/local/bin/uxplay-home"
-echo "The launcher waits for HDMI/DP hot-plug; no computer restart is needed."
+echo "Installed /etc/systemd/system/uxplay-home.service (enabled at boot)"
+echo "Start manually when ready:     sudo systemctl start uxplay-home.service"
 echo "Inspect without starting UxPlay: uxplay-home --diagnose"
 echo "Run with protocol logging:       uxplay-home --debug"

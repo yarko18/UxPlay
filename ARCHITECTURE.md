@@ -1,167 +1,137 @@
 # Архитектура UxPlay Home
 
-Снимок реализации: `develop`, `d3ec807` (UX-010),
-2026-11-29.
-Это описание текущего кода и обязательных контрактов. Намерения по развитию
-вынесены в [ROADMAP.md](ROADMAP.md), ограничения — в [ISSUES.md](ISSUES.md).
+Снимок реализации: `master`, 2026-11-29.
+Документ описывает общую схему системы. Открытые ограничения перечислены в
+[ISSUES.md](ISSUES.md), следующие задачи — в [ROADMAP.md](ROADMAP.md), результаты
+проверок — в [STATUS.md](STATUS.md).
 
-## Назначение и границы
+## Назначение
 
-Форк принимает screen mirroring, AirPlay audio и прямое удалённое видео
-(YouTube HLS, проверявшиеся Safari-сценарии), выводя видео и звук на телевизор.
-Основной сценарий — headless Linux, KMS-видео и HDMI ALSA-аудио.
-Upstream поддерживает больше платформ и режимов, чем проверено в этом форке.
-Поддержка любого Safari-сайта, DRM-видео, кодека или FPS не гарантирована.
+UxPlay Home превращает домашний сервер в AirPlay-приёмник для телевизора. Он
+показывает экран телефона, воспроизводит видео из Safari, YouTube и других
+поддерживаемых источников и передаёт звук через тот же HDMI.
 
-## Компоненты
+Серверу не нужны графический рабочий стол и окно входа. Для вывода картинки
+используется прямой видеовыход KMS. Для звука предпочтителен общий PulseAudio
+сервер Home Assistant; при его отсутствии доступен прямой выход ALSA.
 
-| Компонент | Ответственность | Основные файлы |
-| --- | --- | --- |
-| Launcher | Проверка runtime/HDMI/PCM, выбор профиля, запуск и остановка дочернего процесса, recovery | [uxplay-home](uxplay-home) |
-| Координатор приложения | Настройки, GLib main loop, запросы смены режима, жизненный цикл renderer и аудиосессии | [uxplay.cpp](uxplay.cpp) |
-| Протокол и соединения | HTTP/RTSP, pairing, dispatch, control-соединения, остановка media producers | [lib/raop.c](lib/raop.c), [lib/raop_handlers.h](lib/raop_handlers.h), [lib/httpd.c](lib/httpd.c) |
-| Mirroring/audio transport | Приём и обработка потоков, буферы, синхронизация времени | [lib/raop_rtp_mirror.c](lib/raop_rtp_mirror.c), [lib/raop_rtp.c](lib/raop_rtp.c), [lib/raop_ntp.c](lib/raop_ntp.c) |
-| Прямое видео | URL/playlist, выбор HLS-варианта и аудиодорожки, обслуживание видео для playbin | [lib/airplay_video.c](lib/airplay_video.c) |
-| GStreamer renderers | Декодирование и вывод, события bus, состояние pipeline | [renderers/video_renderer.c](renderers/video_renderer.c), [renderers/audio_renderer.c](renderers/audio_renderer.c) |
-| Сборка и упаковка | Native AMD64 / cross ARM64, зависимости, единый launcher в пакетах | [compile_linux.sh](compile_linux.sh), [scripts/linux-amd64/build.sh](scripts/linux-amd64/build.sh), [scripts/linux-arm64/build.sh](scripts/linux-arm64/build.sh) |
+## Общая схема
 
-Путь mirroring: sender → protocol/transport worker → GStreamer `appsrc` →
-parser → decoder → decoded-frame queue → converter/sink. Low-latency очередь
-отбрасывает уже декодированные кадры, не опорные кадры H.264.
+```text
+iPhone / Safari / YouTube / повтор экрана
+                    │
+                    │ AirPlay, RTP, HLS
+                    ▼
+             uxplay-home
+          (launcher, поиск оборудования,
+           выбор backend и recovery)
+                    │
+                    │ запуск одного дочернего процесса
+                    ▼
+                uxplay
+        (классический AirPlay-приёмник
+         и его GStreamer pipelines)
+             │              │
+             ▼              ▼
+       H.264 video         Audio
+             │              │
+     Intel VA / V4L2        │  PulseAudio socket:
+             │              │  /usr/share/hassio/audio/external/pulse.sock
+             │              │  (альтернатива: прямой ALSA)
+             ▼              ▼
+        kmssink       PulseAudio / ALSA
+             │              │
+             └──────┬───────┘
+                    ▼
+              HDMI → телевизор
 
-Путь прямого видео: sender/control → подготовка URL/playlist → `on_video_play`
-→ главный цикл заменяет renderer → `playbin3` (или `playbin` по настройке)
-→ настроенные video/audio sinks. «HLS» в именах кода обозначает этот путь;
-его не следует отождествлять исключительно с одним форматом контейнера.
+Home Assistant Supervisor + Docker + containerd
+        независимо продолжают работать в multi-user.target
 
-## Управление состояниями внутри процесса
+systemd
+        запускает uxplay-home при загрузке, GUI/autologin не нужен
+```
 
-Сейчас нет одного общего enum для всей системы. Есть lifecycle video renderer,
-pending-запрос смены режима, признаки удалённой видеосессии, состояние аудио
-и состояние protocol-соединений. Их согласованность — часть контракта.
+## Роли компонентов
 
-`video_renderer_state_t` в `renderers/video_renderer.c`:
-
-| Состояние | Значение и выход |
+| Компонент | Что он делает |
 | --- | --- |
-| `STOPPED` | Renderer отсутствует; инициализация RTP или HLS |
-| `INITIALIZING_RTP` | Создаются pipelines; после установки bus watches главный цикл публикует готовность |
-| `RTP_READY` | Можно принять codec/geometry и начать mirroring |
-| `RTP_ACTIVE` | Выбран и запущен RTP renderer; при смене режима следует teardown |
-| `INITIALIZING_HLS` | Создаётся playbin с URL и sinks |
-| `HLS_READY` | HLS pipeline подготовлен; start переводит lifecycle в active |
-| `HLS_ACTIVE` | Прямое видео; stop/EOS/error/возврат mirroring инициируют смену режима |
-| `DESTROYING` | Освобождение renderer; затем `STOPPED` |
+| **Классический `uxplay`** | Сам приёмник AirPlay. Принимает соединения и медиапотоки, декодирует видео и звук и передаёт их в GStreamer. Это рабочий процесс, который показывает протокол и состояние pipelines в терминале. |
+| **`uxplay-home`** | Оболочка вокруг `uxplay`. Находит подключённый HDMI/DP, выбирает видеорежим, декодер и audio backend, запускает один дочерний `uxplay` и управляет его жизненным циклом. Не заменяет приёмник, а настраивает и контролирует его. |
+| **GStreamer** | Библиотека обработки видео и аудио: decoding, conversion и вывод через `kmssink`, `pulsesink` или `alsasink`. |
+| **KMS/DRM** | Прямой видеовыход на телевизор без оконной системы. Требует доступ к `/dev/dri/card*` и DRM master. Активный desktop compositor может мешать выводу, поэтому headless настраивается без GDM. |
+| **PulseAudio** | Общий аудиосервер и микшер. Позволяет UxPlay и другим приложениям использовать звук через один сервер, а не захватывать HDMI PCM напрямую. HA endpoint `/usr/share/hassio/audio/external/pulse.sock` входит в автопоиск. |
+| **ALSA** | Низкоуровневый доступ к аудиоустройству. Используется как fallback, когда подходящий PulseAudio недоступен. PCM выбирается по HDMI ELD или явным `--alsa-device`. |
+| **Home Assistant** | Продолжает работать независимо через web и iOS app. Его аудиосервер не останавливается и не настраивается заново ради UxPlay. |
+| **systemd** | Запускает `uxplay-home` при загрузке сервера. `uxplay-home.service` запускается в `multi-user.target`, без графического входа. |
 
-Это lifecycle приложения, а не копия `GstState`: `HLS_ACTIVE` не означает,
-что первый кадр уже показан или pipeline обязательно находится в `PLAYING`.
+## Как работает запуск и восстановление
 
-Переход RTP → HLS:
+1. `uxplay-home` проверяет GStreamer, DRM connector, видеорежимы и аудио.
+2. Выбирает доступный backend: сначала PulseAudio с реальным sink, затем ALSA.
+3. Запускает **один** дочерний `uxplay`.
+4. При исчезновении дисплея или обязательного аудио останавливает только свой
+   дочерний процесс и ждёт возврата оборудования.
+5. При аварийном завершении `uxplay` повторяет запуск через настроенную задержку.
 
-1. Настоящее AirPlay control-соединение обозначает подготовку удалённого видео.
-   Один capability probe `/server-info` не должен инициировать teardown.
-2. Протокольный слой останавливает и присоединяет media producers.
-   `RESET_TYPE_RTP_TO_HLS_TEARDOWN` оставляет последний RTP кадр и запускает
-   deadline подготовки на 20 секунд; нового HLS URL ещё может не быть.
-3. `on_video_play` публикует URL в pending-запросе, отменяет deadline и будит
-   главный цикл. Только после этого lifecycle заменяет renderer.
-4. Отдельный AirPlay audio renderer останавливается; прямое видео использует
-   собственный звук через playbin и тот же настроенный sink.
+### Нет HDMI при загрузке
 
-Переход HLS → RTP:
+Launcher не выдаёт ошибку и не завершается. Он остаётся в цикле ожидания:
 
-1. `/stop`, EOS, shutdown, ошибка HLS или новый mirror codec packet инициируют
-   возврат. `hls_to_rtp_requested` объединяет дублирующие запросы возврата.
-2. Главный цикл снимает watches/таймеры старого loop и заменяет renderer.
-   Для сохраняющего перехода control-соединения остаются доступны.
-3. RTP producer ждёт readiness через condition variable (не более 10 секунд
-   в `video_set_codec_and_size`); флага `hls_video == false` недостаточно.
-4. После установки bus watches публикуется `RTP_READY` и возобновляется
-   отложенная активная аудиосессия. Sender всё ещё должен прислать поток.
+```text
+Waiting for HDMI/DP hot-plug (...)
+```
 
-Восстановление: подготовка без URL имеет deadline; ошибка HLS возвращает в RTP,
-если нет более нового pending-запроса. При полном сбросе HTTP/RAOP останавливается
-с join до уничтожения consumer. Исправления не доказывают отсутствие всех гонок:
-автоматической интеграционной проверки всей FSM пока нет (`UX-001`).
+Приёмник пока не запущен, AirPlay-сервер ещё не создан. После подключения HDMI
+оборудование обнаруживается и UxPlay запускается автоматически, без перезагрузки
+сервера. При отключении кабеля повторяется то же ожидание.
 
-## Владение и синхронизация
+Если нет валидного ELD и нет пригодного PulseAudio, launcher тоже ждёт, а не
+выбирает PCM случайно. Флаг `--no-wait` превращает такое состояние в ошибку.
+Несколько PulseAudio-серверов требуют выбора в терминале или явного
+`--pulse-server` в service-конфигурации.
 
-- Главный GLib lifecycle владеет созданием/заменой/уничтожением video renderer.
-  Protocol callbacks публикуют запросы; bus callback не должен уничтожать
-  pipeline, из которого он вызван.
-- Pending URL и `preserve_connections` защищены `video_request_mutex`.
-  Это один заменяемый pending-запрос, не очередь всех команд.
-- Lifecycle renderer защищён `renderer_state_mutex`/`renderer_state_cond`;
-  режим HLS и отдельные запросы используют atomic-переменные.
-- Аудиосессия (`active`, `deferred`, compression type) координируется через
-  `audio_session_mutex`. Пока работает HLS, отдельный ALAC/AAC вывод откладывается.
-- Worker должен прекратить обращения к consumer до его освобождения.
-  Сохранение TCP control-соединения не разрешает обращаться к старому renderer.
-- Если video pipeline не достигает `NULL`, текущая защита оставляет ссылки,
-  предотвращая опасное освобождение. Это известный компромисс, а не полное
-  восстановление ресурсов (`UX-003`).
+## Что видно в терминале
 
-## Launcher и эксклюзивный звук
+Строки `UxPlay ...`, `GStreamer ...`, состояния pipelines и ошибки — это лог
+**классического `uxplay`**, а не второго launcher. `uxplay-home` лишь выводит
+собственную диагностику и передаёт вывод дочернего процесса в append-only лог.
+Одновременный ручной `uxplay` и `uxplay-home.service` могут конкурировать за
+KMS/PCM, поэтому перед запуском service ручной приёмник нужно остановить.
 
-Это отдельный уровень управления процессом, не протокольная FSM. Условные
-состояния ниже описывают shell-цикл; соответствующего enum в Bash нет.
+Проверка без запуска приёмника:
 
-| Состояние/событие | Поведение |
-| --- | --- |
-| Runtime недоступен | Диагностика зависимости/прав доступа и выход |
-| Нет HDMI/валидного ELD или PCM занят | Ожидание с периодическим опросом; `--no-wait` завершает попытку. При подключённом HDMI и невалидном ELD диагностика показывает `enabled`/DPMS; launcher не устанавливает режим KMS самостоятельно. |
-| ELD невалиден, ALSA device указан явно | Launcher использует `--alsa-device` без автоматического выбора PCM по ELD; readiness не доказывает, что HDMI-звук физически появится. Для распознаваемых `hw`/`plughw` устройств проверяется proc-status PCM; custom endpoint без известного status остаётся непроверенным (`UX-008`). |
-| Условия готовы | Расчёт профиля и запуск одного дочернего UxPlay |
-| Дисплей/обязательный audio endpoint исчез | TERM только своему дочернему процессу, ожидание и новый поиск оборудования |
-| Подтверждён чужой PCM owner | Остановить свой UxPlay, дождаться освобождения PCM |
-| PCM освободился после конфликта | Подтвердить доступность на двух последовательных опросах перед запуском |
-| Неожиданный exit UxPlay | Записать код и повторить через 5 секунд по умолчанию |
-| Нормальный exit или сигнал launcher | Завершение; EXIT trap убирает дочерний процесс |
+```sh
+uxplay-home --diagnose
+```
 
-`--restart-on-failure 0` отключает повтор после аварии;
-`--restart-delay-seconds` меняет задержку. Ожидание свободного PCM не
-резервирует его: между проверкой и открытием другим приложением остаётся гонка.
-ALSA owner может быть TID рабочего потока UxPlay, а не PID главного потока.
-Launcher чужие процессы не останавливает и их профиль звука не меняет.
-Для явных `--alsa-device` в формате `hw`/`plughw` launcher вычисляет PCM status
-из `CARD`/`DEV` и проверяет занятость; custom endpoint без доступного proc-status
-остаётся ограничением (`UX-008`). `auto` выбирает PulseAudio только при
-доступном сервере и пригодном выходе, иначе использует ALSA; обнаруженный
-`Dummy Output` не считается рабочим выходом. Наличие слова `auto_null` в
-сохранённых настройках PipeWire не заменяет проверку активного sink. Если
-системный PulseAudio не позволяет запросить sink через `pactl` или `wpctl`,
-успешное соединение само по себе не подтверждает физический вывод. В список
-известных socket также входит `/usr/share/hassio/audio/external/pulse.sock`.
+Обычный запуск:
 
-## Профиль и упаковка
+```sh
+uxplay-home
+```
 
-- Единая точка сборки — `compile_linux.sh --arch arm64|amd64`; алиасы архитектур
-  поддерживаются. Образы основаны на Debian Bookworm, артефакты — в `dist/`.
-- В оба пакета входит один `uxplay-home`. Старый `run_raspberry_home.sh` удалён.
-  Установщики остаются платформенными; ARM64 установщик дополнительно меняет
-  конфигурацию WirePlumber (`UX-007`).
-- По умолчанию video sink — `kmssink`, audio backend — `auto` (PulseAudio при
-  доступном реальном sink, иначе ELD-derived `plughw` через `alsasink`).
-  Decoder выбирается V4L2 на aarch64, затем VA/VA-API или software
-  в зависимости от доступных GStreamer elements.
-- Launcher ограничивает профиль AVC уровнями 240/360/480/720/1080 и отдельно
-  вычисляет пределы для 30 и 60 fps. HEVC/VP9/AV1 в его HLS-профиле выключены.
-  Mirroring запрашивает 60 fps, только если выбранное разрешение проходит
-  проверку KMS-режимов; иначе 30. Это не измерение реальной частоты кадров.
-- На Debian AMD64 установщик ставит `libdrm-tests`; launcher снова читает
-  progressive-режимы выбранного connector через `modetest -D <card> -c`,
-  без modesetting. Если `modetest` отсутствует, используется `kmsprint`
-  (Raspberry Pi OS), читающий всю карту (`UX-005`). При ошибке запроса или
-  отсутствии обеих утилит выбирается 30 fps без 60 fps HLS.
-- `kmssink` предъявляет требование DRM master при показе кадров; доступность
-  `/dev/dri/card0` на чтение/запись не доказывает право `drmModeSetPlane`.
-  Активный compositor может конкурировать за карту; конкретный конфликт с GDM
-  на homeserver проверяется отдельно (`UX-011`). Остановку GUI не поручать
-  launcher и не выполнять автоматически при установке пакета.
-- Системный GStreamer остаётся runtime-зависимостью. Bookworm `libplist` включён
-  в пакет приватно. Установка в `/usr/local` и изменение служб — отдельная
-  операция, не следствие успешной сборки.
+Через systemd:
 
-Описание эксплуатации: [AMD64](scripts/linux-amd64/README-HOMESERVER.md),
-[Raspberry Pi](scripts/raspberry/README-RASPBERRY.md). Текущее состояние стендов
-и границы подтверждённых проверок: [STATUS.md](STATUS.md).
+```sh
+sudo systemctl enable --now uxplay-home.service
+sudo systemctl status uxplay-home.service
+journalctl -u uxplay-home.service
+```
+
+## Сборка и границы
+
+Для AMD64 и ARM64 используется один launcher и общая команда сборки:
+
+```sh
+./compile_linux.sh --arch amd64
+./compile_linux.sh --arch arm64
+```
+
+`uxplay-home.service` предназначен для AMD64 homeserver. Установка бинарников и
+unit-файла не должна останавливать Home Assistant, менять его аудионастройки
+или принудительно включать видеорежим.
+
+Проект не обещает поддержку любого сайта, кодека или FPS. Замеченное замедление
+YouTube Shorts пока не устраняется. Полная интеграционная проверка FSM и
+аппаратная регрессия headless после reboot остаются отдельными задачами.

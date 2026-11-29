@@ -4,12 +4,13 @@
 
 ## Текущий снимок
 
-- База: `develop`, `a4cdb84` плюс обновление документации; перед работой
-  проверить фактический HEAD и рабочее дерево.
-- Последние реализации: `ea699ae` (HLS preparation), `1df84da` (HLS sinks),
-  `5a63d21` (modetest), `a4cdb84` (PulseAudio endpoint и явный ALSA guard).
-  До них: `d3ec807`, `c6c5930`, `609e5d0`. Ревизия бинарника на стенде
-  этими записями не подтверждается.
+- База: `master`, `6ba2275`; перед работой проверить фактический HEAD и
+  рабочее дерево.
+- Последние реализации до текущего diff: `ea699ae` (HLS preparation),
+  `1df84da` (HLS sinks), `5a63d21` (modetest), `a4cdb84` (PulseAudio
+  endpoint и явный ALSA guard), `02da3bc` (тесты и документы). В текущем
+  diff добавлены `uxplay-home.service`, packaging и человеко-читаемая
+  `ARCHITECTURE.md`; на homeserver эти изменения ещё не установлены.
 - Созданы и сохранены в `783ddcf` пять документов передачи: [AGENTS.md](AGENTS.md),
   [ARCHITECTURE.md](ARCHITECTURE.md), [ROADMAP.md](ROADMAP.md),
   [ISSUES.md](ISSUES.md) и этот журнал.
@@ -57,16 +58,35 @@
 
 ## Следующий шаг
 
-Пользователь проверяет установленный launcher с `--audio-backend pulse
---pulse-server unix:/usr/share/hassio/audio/external/pulse.sock --debug
---restart-on-failure 0`: видео из галереи, звук и повторное подключение.
-Дополнительно проверить автопоиск HA socket и профиль 1080p60.
-Локально исправлены HLS preparation/sinks, modetest, endpoint discovery и
-guard явного ALSA device; открытыми остаются UX-012 (поток ошибок audio),
-аппаратные подтверждения UX-008/UX-010/UX-011/UX-013 и регрессия UX-001.
-Службы и HA в этой диагностике не менялись.
+Пользователь обновляет пакет на homeserver, останавливает ручной UxPlay и
+включает `uxplay-home.service`. Затем проверяет загрузку без GUI/autologin,
+cold start без HDMI, подключение/отключение кабеля, видео и звук через HA
+PulseAudio и повторное подключение. Изменения service не устанавливались и
+не запускались агентом. Открытыми остаются UX-011 (аппаратная проверка
+headless), UX-012 (поток ошибок audio) и UX-001 (интеграционная регрессия).
 
 ## Журнал задач
+
+### 2026-11-29 — Headless homeserver и человеко-читаемая архитектура
+
+- **Реализовано:** `master`, база `6ba2275`, локальный diff. `ARCHITECTURE.md`
+  переписан без глубоких FSM-таблиц: схема, роли launcher и классического
+  `uxplay`, cold start и восстановление. Добавлен `uxplay-home.service`
+  (`User=yarko`, `video/render/audio`, `multi-user.target`, restart on failure).
+  AMD64 build.sh включает unit в пакет; install.sh копирует его в
+  `/etc/systemd/system`, включает на boot, но не запускает немедленно.
+  Документированы отключение GDM, HA в `multi-user.target`, запуск service,
+  ожидание HDMI и логи. Добавлен `tests/test_linux_home_service.sh`.
+- **Проверки:** `bash -n uxplay-home compile_linux.sh tests/test_linux_home*.sh`;
+  семь launcher shell-тестов — PASS; `./compile_linux.sh --arch amd64` и
+  `--arch arm64` — PASS; `tar -tzf` подтверждает `uxplay-home.service` в архиве;
+  `git diff --check` — PASS. На устройстве unit не устанавливался и не
+  запускался; холодный старт, GUI-off и физический звук не проверялись.
+- **Осталось:** UX-011 требует проверки на homeserver; UX-012 (поток ошибок
+  audio) и UX-001 (интеграционная FSM) открыты. Службы и HA не менялись.
+- **Review:** самопроверка основным агентом; ожидает review архитектора.
+- **Следующий шаг:** пользователь устанавливает новый пакет, останавливает
+  ручной приёмник, запускает service и выполняет headless-матрицу.
 
 ### 2026-11-29 — Исправления HLS и launcher перед аппаратной проверкой
 

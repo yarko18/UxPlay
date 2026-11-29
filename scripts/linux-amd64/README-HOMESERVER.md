@@ -26,6 +26,35 @@ Debian package indexes are already current, install from those indexes with:
 
 Unlike `--no-deps`, this still installs every GStreamer runtime dependency.
 
+## Headless service
+
+The installer copies `uxplay-home.service` to `/etc/systemd/system` and enables
+it for subsequent boots, but does not start it immediately. The unit runs
+`uxplay-home` as `yarko` with access to `video`, `render`, and `audio` groups,
+and is ordered after the network and Home Assistant supervisor. It does not
+change Home Assistant, its audio configuration, or the KMS mode.
+
+For a console-free server, disable the display manager and use
+`multi-user.target`; no autologin is needed. Home Assistant Supervisor, Docker,
+and containerd continue running in that target.
+
+Stop any manually running UxPlay first, then start and inspect the service:
+
+```sh
+sudo systemctl start uxplay-home.service
+sudo systemctl status uxplay-home.service
+journalctl -u uxplay-home.service
+```
+
+When HDMI is absent, the service keeps waiting and periodically prints
+`Waiting for HDMI/DP hot-plug`. It does not start an AirPlay server until a
+connector and usable audio are available. Connecting HDMI later starts UxPlay
+without rebooting. Unplugging it stops only the child receiver and waits again.
+
+The launcher itself retries a failed child. Systemd restarts only a failed
+launcher; HDMI hot-plug remains the launcher's responsibility. The log file is
+`/home/yarko/uxplay.log` by default and is append-only.
+
 ## HDMI hot-plug
 
 `uxplay-home` may be started while HDMI/DP is disconnected. It waits for a DRM

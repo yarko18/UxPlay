@@ -58,11 +58,15 @@ cp "$repo/scripts/linux-amd64/README-HOMESERVER.md" \
     "$package_dir/README-HOMESERVER.md"
 cp "$repo/scripts/linux-amd64/install.sh" "$package_dir/install.sh"
 cp "$repo/uxplay-home" "$package_dir/uxplay-home"
+cp "$repo/scripts/linux-amd64/uxplay-home.service" \
+    "$package_dir/uxplay-home.service"
 chmod 0755 \
     "$package_dir/bin/uxplay" \
     "$package_dir/install.sh" \
     "$package_dir/uxplay-home"
-chmod 0644 "$package_dir/lib/uxplay/libplist-2.0.so.3"
+chmod 0644 \
+    "$package_dir/lib/uxplay/libplist-2.0.so.3" \
+    "$package_dir/uxplay-home.service"
 
 tar -C "$repo/build" -czf "$archive" "$package_name"
 
