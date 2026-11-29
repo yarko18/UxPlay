@@ -3,3 +3,4 @@ build-native/
 dist/
 uxplay*.log
 .vscode/
+knowledge.md
