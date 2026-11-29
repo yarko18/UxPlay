@@ -84,10 +84,12 @@ uxplay-home --audio-backend alsa --alsa-device plughw:CARD=PCH,DEV=3 --diagnose
 uxplay-home --audio-backend alsa --alsa-device plughw:CARD=PCH,DEV=3 --restart-on-failure 0
 ```
 
-An explicit ALSA device is not checked for a foreign PCM owner. A `ready`
-diagnostic does not prove the TV will receive sound; check ELD and playback
-after UxPlay starts. The launcher does not change the KMS display mode or
-other processes' audio settings to make ELD valid.
+For recognized `hw`/`plughw` devices, the launcher derives the PCM status path
+from `CARD`/`DEV` and checks for a foreign owner. Custom endpoints without an
+available proc status remain unchecked. A `ready` diagnostic does not prove
+the TV will receive sound; check ELD and playback after UxPlay starts. The
+launcher does not change the KMS display mode or other processes' audio
+settings to make ELD valid.
 
 Useful controls:
 

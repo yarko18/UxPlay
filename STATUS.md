@@ -4,10 +4,12 @@
 
 ## Текущий снимок
 
-- База: `develop`, `f47b1b1`; перед работой проверить фактический HEAD и
-  рабочее дерево.
-- Последние изменения реализации до задачи: `c6c5930` (проверка PulseAudio),
-  `609e5d0` (CLI/backend). Протокольная C/C++ FSM этим diff не затронута.
+- База: `develop`, `a4cdb84` плюс обновление документации; перед работой
+  проверить фактический HEAD и рабочее дерево.
+- Последние реализации: `ea699ae` (HLS preparation), `1df84da` (HLS sinks),
+  `5a63d21` (modetest), `a4cdb84` (PulseAudio endpoint и явный ALSA guard).
+  До них: `d3ec807`, `c6c5930`, `609e5d0`. Ревизия бинарника на стенде
+  этими записями не подтверждается.
 - Созданы и сохранены в `783ddcf` пять документов передачи: [AGENTS.md](AGENTS.md),
   [ARCHITECTURE.md](ARCHITECTURE.md), [ROADMAP.md](ROADMAP.md),
   [ISSUES.md](ISSUES.md) и этот журнал.
@@ -21,8 +23,16 @@
 - Пользователь установил чистый AMD64-пакет и запустил `uxplay-home` с явным
   ALSA device; SHA-256 установленного launcher совпадает с `d3ec807`.
   Ревизия установленного native-бинарника по checksum не идентифицирована.
-  При mirroring TV получает сигнал, но остаётся чёрным, iPhone отключается;
-  `kmssink` пишет `drmModeSetPlane failed: Permission denied (13)` (UX-011).
+  Ранее `kmssink` сообщал `drmModeSetPlane failed: Permission denied (13)`
+  (UX-011). После остановки display manager пользователем в логе запуска
+  16:19:52 видео достигает `PLAYING`, этой ошибки нет. При старте AAC-ELD
+  ALSA сообщает занятый PCM, AirPlay отключается, ошибка массово повторяется
+  (UX-008, UX-012). Завершение процесса с segfault по этому логу не установлено.
+- PulseAudio Home Assistant доступен пользователю `yarko` через
+  `unix:/usr/share/hassio/audio/external/pulse.sock`, default sink — HDMI.
+  Подтверждён только read-only запрос server-info; воспроизведение через этот
+  endpoint ещё не проверено. Путь теперь включён в автопоиск launcher (UX-013);
+  его также можно указать существующим `--pulse-server`.
 
 ## Тестовые платформы
 
@@ -32,11 +42,11 @@
 | Стенд | Известно | Последняя read-only диагностика |
 | --- | --- | --- |
 | Raspberry Pi 3B+, `yarko@192.168.0.241` | ARM64/aarch64, проект `/home/yarko/UxPlay`, V4L2 H.264; источник сведений о модели — пользователь | HDMI disconnected, `/dev/dri/card0` read-write, `v4l2h264dec` найден, launcher ожидает display/audio |
-| PC `yarko@192.168.0.95` | AMD64/x86_64, Debian Bookworm по истории APT, Intel/VA decoder; точные CPU/RAM здесь не верифицированы | До mirroring: HDMI-A-1 `connected`, ELD=0; после попытки: `enabled`/DPMS On, ELD=1, PCM3 RUNNING. Активна графическая сессия GDM/Wayland; статус DRM master требует root-проверки. |
+| PC `yarko@192.168.0.95` | AMD64/x86_64, Debian Bookworm по истории APT, Intel/VA decoder; точные CPU/RAM здесь не верифицированы | Display manager `inactive`, Supervisor/Docker `active`. UxPlay завершён; PCM3 `RUNNING`, owner PID 3504 — `pulseaudio` в Docker cgroup. HA PulseAudio socket доступен, default sink `alsa_output.pci-0000_00_1f.3.hdmi-stereo`; пользовательский PipeWire по-прежнему имеет Dummy Output. |
 
-Ранее конфликт звука был связан с Home Assistant audio (PID 3620 по старой
-диагностике). Сейчас PCM закрыт; отсутствие ELD не доказывает, что HDMI-звук
-появится после запуска UxPlay или принудительного modeset.
+Прямой `plughw` и PulseAudio не могут одновременно владеть этим HDMI PCM.
+Доступность socket не подтверждает физический звук; новый тест должен
+проверить выбранный backend и видео/звук вместе.
 
 Основной исторический путь PC-пакета:
 `/home/yarko/UxPlay/uxplay-1.74.7-linux-amd64/`.
@@ -47,14 +57,71 @@
 
 ## Следующий шаг
 
-Пользователь с sudo временно останавливает `display-manager.service` на
-homeserver и повторяет mirroring с текущим `uxplay-home` (UX-011). Если отказ
-KMS исчезнет, установить `multi-user.target` по умолчанию без GUI/autologin и
-проверить после reboot. HA не менять: `hassio-supervisor`, Docker и containerd
-принадлежат `multi-user.target`. Независимо восстановить `modetest` (UX-009)
-перед матрицей FPS, затем проверить UX-010/UX-001.
+Пользователь проверяет установленный launcher с `--audio-backend pulse
+--pulse-server unix:/usr/share/hassio/audio/external/pulse.sock --debug
+--restart-on-failure 0`: видео из галереи, звук и повторное подключение.
+Дополнительно проверить автопоиск HA socket и профиль 1080p60.
+Локально исправлены HLS preparation/sinks, modetest, endpoint discovery и
+guard явного ALSA device; открытыми остаются UX-012 (поток ошибок audio),
+аппаратные подтверждения UX-008/UX-010/UX-011/UX-013 и регрессия UX-001.
+Службы и HA в этой диагностике не менялись.
 
 ## Журнал задач
+
+### 2026-11-29 — Исправления HLS и launcher перед аппаратной проверкой
+
+- **Реализовано:** `develop`, база `115e9f4`; `ea699ae` защищает preparation
+  от позднего mirror TEARDOWN, `1df84da` сохраняет явные ссылки на HLS video/audio
+  sinks, `5a63d21` восстанавливает `modetest`, `a4cdb84` заменяет рекурсивный
+  поиск PulseAudio socket на конечные glob/известный HA endpoint и добавляет
+  guard распознаваемого явного ALSA device. Тесты `test_hls_preparation` и
+  `test_hls_sink_lifetime` добавлены в CMake.
+- **Проверки:** `bash -n uxplay-home compile_linux.sh tests/test_linux_home*.sh`,
+  шесть launcher shell-тестов — PASS. В изолированном Debian Bookworm
+  контейнере `ctest` — 2/2 PASS (`hls_preparation`, `hls_sink_lifetime`).
+  Сборки `./compile_linux.sh --arch amd64` и `--arch arm64` — PASS.
+  Исправлен тест множественных PulseAudio servers: тестовые сокеты теперь
+  попадают в шаблон `/tmp/pulse-*/native`; зависание воспроизведено и устранено.
+  Проверки не доказывают физический звук, реальный AirPlay или FSM целиком.
+- **Осталось:** UX-008/UX-010/UX-011/UX-013 требуют проверки на устройстве;
+  UX-012 не исправлен; UX-001 требует интеграционной регрессии.
+- **Review:** самопроверка основным агентом; независимое архитектурное и
+  аппаратное review не выполнено.
+- **Следующий шаг:** пользователь проверяет playback через явный и
+  автоматический HA PulseAudio, звук и повторное подключение; архитектор
+  проверяет новый diff и результаты.
+
+### 2026-11-29 — Обрыв галереи после остановки GDM: занят HDMI audio
+
+- **Установлено анализом:** `develop`, база `115e9f4`; пользователь сообщил
+  об исправном `master` и обрыве видео из галереи в `develop` после остановки
+  display manager. Сохранена локальная копия серверного `uxplay.log` запуска
+  16:19:52. Видео достигает `PLAYING`; первая ошибка при старте AAC-ELD:
+  `Could not open audio device for playback. Device is being used by another
+  application.` Далее закрывается RAOP-соединение и повторяется более 52 тысяч
+  сообщений об этой ошибке. Ошибок `drmModeSetPlane` и записи exit code в этом
+  логе нет. PCM3 после завершения UxPlay держит `pulseaudio`, PID 3504 в Docker.
+- **Backend:** пользовательский PipeWire сообщает Dummy Output. Read-only
+  запрос через установленную `libpulse` к HA socket от `yarko` успешен;
+  default sink — `alsa_output.pci-0000_00_1f.3.hdmi-stereo`. Launcher ищет
+  sockets с именем `native` в других каталогах, поэтому этот endpoint не
+  находит автоматически. Явный `--alsa-device` обходит PCM guard.
+- **Проверки:** read-only SSH: `systemctl is-active`, `ps`, proc-status/cgroup,
+  `wpctl status`, поиск sockets, `stat`/`sha256sum`, чтение лога и server-info
+  без звукового потока. Launcher совпадает с локальным `115e9f4` (реализация
+  `d3ec807`), native-бинарник — с локальным build-артефактом; исходный commit
+  бинарника этим не доказан. `git diff master..develop -- uxplay.cpp lib
+  renderers` пуст. Проверены код launcher, audio error callback и shell-тесты
+  чтением; runtime-тесты/сборки не запускались, executable-код не менялся.
+  Документы проверены `git diff --check` и проверкой локальных ссылок.
+- **Осталось:** UX-008/UX-012/UX-013; UX-009, UX-010, UX-011, UX-001.
+  Работоспособность прежнего `master` — сообщение пользователя; сравнения
+  обоих запусков с одинаковым бинарником/backend в этой задаче не было.
+- **Review:** архитектор, ревизия `115e9f4`: недостаточно данных для принятия
+  восстановления воспроизведения; текущая ошибка аудио подтверждена логом.
+- **Следующий шаг:** пользователь запускает через явный HA PulseAudio socket,
+  исполнитель проверяет результат и готовит ограниченные исправления; затем
+  review архитектора. На сервер ничего не устанавливалось и не менялось.
 
 ### 2026-11-29 — Подготовка headless-проверки KMS и регрессия 60 Hz
 

@@ -145,6 +145,27 @@ kill -TERM "$launcher_pid"
 wait "$launcher_pid" 2>/dev/null || true
 launcher_pid=""
 
+touch "$UXPLAY_TEST_ALSASINK"
+args_explicit=(
+    --drm-root "$test_root/drm"
+    --dri-root "$test_root/dri"
+    --asound-root "$test_root/asound"
+    --display-poll-seconds 1
+    --log-file "$test_root/uxplay-explicit.log"
+    --require-hdmi-audio 0
+    --audio-backend alsa
+    --alsa-device plughw:CARD=PCH,DEV=3
+)
+printf 'state: RUNNING\nowner_pid   : %s\n' "$$" >"$test_root/asound/card0/pcm3p/sub0/status"
+"$test_root/package/uxplay-home" "${args_explicit[@]}" --diagnose \
+    >"$test_root/explicit-busy.out" 2>&1
+grep -q 'ALSA output: plughw:CARD=PCH,DEV=3' "$test_root/explicit-busy.out"
+grep -q 'Status:       waiting for display/audio' "$test_root/explicit-busy.out"
+printf 'closed\n' >"$test_root/asound/card0/pcm3p/sub0/status"
+"$test_root/package/uxplay-home" "${args_explicit[@]}" --diagnose \
+    >"$test_root/explicit-free.out" 2>&1
+grep -q 'Status:       ready' "$test_root/explicit-free.out"
+
 rm -f "$UXPLAY_TEST_ALSASINK"
 touch "$UXPLAY_TEST_PULSESINK" "$UXPLAY_TEST_PULSESERVER"
 rm -f "$test_root/starts" "$test_root/child.pid"
