@@ -39,7 +39,7 @@ EOF
 
 audio_backend_request="auto"
 pulse_server_requested=""
-alsa_device=""
+alsa_device_requested=""
 video_sink="kmssink"
 decoder_request="auto"
 require_hdmi_audio=1
@@ -76,12 +76,10 @@ while (($#)); do
             ;;
         --alsa-device)
             [[ $# -ge 2 ]] || { echo "--alsa-device requires a value." >&2; exit 2; }
-            alsa_device="$2"
             alsa_device_requested="$2"
             shift 2
             ;;
         --alsa-device=*)
-            alsa_device="${1#*=}"
             alsa_device_requested="${1#*=}"
             shift
             ;;
@@ -252,6 +250,8 @@ video_levels=(240 360 480 720 1080)
 connector=""
 drm_device=""
 display_name="disconnected"
+display_enabled="unavailable"
+display_dpms="unavailable"
 display_max_width=0
 display_max_height=0
 display_max_pixels=0
@@ -259,6 +259,7 @@ display_max_short_side=0
 display_60_short_side=0
 eld_file=""
 monitor_name="unavailable"
+alsa_device=""
 audio_backend="$audio_backend_request"
 pulse_server_selected="$pulse_server_requested"
 pulse_candidate_labels=()
@@ -373,8 +374,6 @@ alsa_pcm_available() {
     [[ ! -r "$alsa_pcm_status" ]] && return 0
     [[ "$(alsa_pcm_state_value)" == "closed" ]]
 }
-
-alsa_device_requested=""
 
 use_v4l2_decoder() {
     decoder="v4l2h264dec"
@@ -602,6 +601,13 @@ refresh_hardware() {
         done <"$connector/modes"
     fi
 
+    display_enabled="unavailable"
+    display_dpms="unavailable"
+    if [[ -n "$connector" ]]; then
+        [[ -r "$connector/enabled" ]] && display_enabled="$(<"$connector/enabled")"
+        [[ -r "$connector/dpms" ]] && display_dpms="$(<"$connector/dpms")"
+    fi
+
     if [[ -n "$connector" && -n "$drm_device" ]] && \
        command -v kmsprint >/dev/null 2>&1; then
         while IFS= read -r mode_line; do
@@ -664,22 +670,26 @@ gst_pulse_test() {
 
 pulse_sink_usable() {
     local server="$1"
-    local sinks
+    local sink_info default_sink sink_status
     if command -v pactl >/dev/null 2>&1; then
-        sinks="$(pactl -s "$server" list sinks short 2>/dev/null || true)"
-        if [[ -n "$sinks" ]]; then
-            if grep -Eq '(^|[[:space:]])(auto_null|Dummy)' <<<"$sinks"; then
-                return 1
-            fi
+        sink_info="$(timeout 2 pactl -s "$server" info 2>/dev/null)" || sink_info=""
+        if [[ -n "$sink_info" ]]; then
+            default_sink="$(awk -F ': ' '$1 == "Default Sink" { print $2; exit }' <<<"$sink_info")"
+            [[ -n "$default_sink" && "$default_sink" != "auto_null" &&
+               "$default_sink" != "@DEFAULT_SINK@" ]]
+            return
         fi
-        return 0
     fi
     if [[ "$server" == "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/pulse/native" || -z "$server" ]] && \
        command -v wpctl >/dev/null 2>&1; then
-        if wpctl status 2>/dev/null | grep -iEq 'Dummy Output|auto_null'; then
-            return 1
-        fi
-        return 0
+        sink_status="$(wpctl status 2>/dev/null)" || return 1
+        awk '
+            /Sinks:/ { in_sinks = 1; next }
+            /Sink endpoints:|Sources:/ { in_sinks = 0 }
+            in_sinks && /\*/ { found = 1; usable = ($0 !~ /Dummy Output|auto_null/) }
+            END { exit !(found && usable) }
+        ' <<<"$sink_status"
+        return
     fi
     return 0
 }
@@ -698,14 +708,13 @@ pulse_candidate_add() {
 detect_pulse_candidates() {
     pulse_candidate_labels=()
     pulse_candidate_servers=()
-    local socket found_socket=0
+    local socket
     while IFS= read -r socket; do
-        found_socket=1
         if gst_pulse_test "$socket" && pulse_sink_usable "$socket"; then
             pulse_candidate_add "PulseAudio socket $socket" "$socket"
         fi
     done < <(pulse_socket_candidates)
-    if ((found_socket == 0)); then
+    if ((${#pulse_candidate_servers[@]} == 0)); then
         if gst_pulse_test "" && pulse_sink_usable ""; then
             pulse_candidate_add "default PulseAudio server" ""
         fi
@@ -763,6 +772,7 @@ resolve_audio_backend() {
     audio_backend="$audio_backend_request"
     pulse_server_selected="$pulse_server_requested"
     pulse_server_checked=""
+    pulse_server_check_valid=false
     pulse_server_check_result=1
 
     case "$audio_backend_request" in
@@ -795,14 +805,16 @@ resolve_audio_backend() {
 }
 
 pulse_server_checked=""
+pulse_server_check_valid=false
 pulse_server_check_result=1
 
 pulse_server_check() {
     local server="$1"
-    if [[ "$pulse_server_checked" == "$server" ]]; then
+    if [[ "$pulse_server_check_valid" == true && "$pulse_server_checked" == "$server" ]]; then
         return "$pulse_server_check_result"
     fi
     pulse_server_checked="$server"
+    pulse_server_check_valid=true
     if gst_pulse_test "$server" && pulse_sink_usable "$server"; then
         pulse_server_check_result=0
     else
@@ -830,6 +842,8 @@ print_capabilities() {
 
     printf '  Architecture: %s\n' "$(uname -m)"
     printf '  DRM display:  %s\n' "$display_name"
+    printf '  DRM enabled:  %s\n' "$display_enabled"
+    printf '  DRM DPMS:     %s\n' "$display_dpms"
     if [[ -n "$drm_device" && -r "$drm_device" && -w "$drm_device" ]]; then
         printf '  DRM device:   %s (read-write)\n' "$drm_device"
     elif [[ -n "$drm_device" ]]; then
@@ -893,7 +907,7 @@ wait_until_ready() {
         fi
 
         pcm_state="$(alsa_pcm_state_value)"
-        state="display=$display_name audio=${alsa_device:-unavailable} pcm=$pcm_state backend=$audio_backend decoder=${decoder:-unavailable}"
+        state="display=$display_name enabled=$display_enabled dpms=$display_dpms audio=${alsa_device:-unavailable} pcm=$pcm_state backend=$audio_backend decoder=${decoder:-unavailable}"
         if [[ "$state" != "$previous_state" ]]; then
             printf 'Waiting for HDMI/DP hot-plug (%s)\n' "$state"
             previous_state="$state"
@@ -1099,5 +1113,3 @@ while true; do
     esac
     exit "$uxplay_status"
 done
-EOF
-echo written
