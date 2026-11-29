@@ -419,7 +419,8 @@ stop_child() {
         wait "$child_pid" 2>/dev/null || true
     fi
 }
-trap 'stop_child; exit 130' INT TERM HUP
+trap 'stop_child' EXIT
+trap 'exit 130' INT TERM HUP
 
 refresh_hardware
 runtime_ok=true
