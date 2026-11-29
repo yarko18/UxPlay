@@ -71,6 +71,7 @@ display_max_width=0
 display_max_height=0
 display_max_pixels=0
 display_max_short_side=0
+display_60_short_side=0
 eld_file=""
 monitor_name="unavailable"
 alsa_device=""
@@ -282,6 +283,7 @@ refresh_hardware() {
     display_max_height=0
     display_max_pixels=0
     display_max_short_side=0
+    display_60_short_side=0
     eld_file=""
     monitor_name="unavailable"
     alsa_device="${UXPLAY_ALSA_DEVICE:-}"
@@ -319,6 +321,20 @@ refresh_hardware() {
                 fi
             fi
         done <"$connector/modes"
+    fi
+
+    if command -v kmsprint >/dev/null 2>&1; then
+        while IFS= read -r mode_line; do
+            if [[ "$mode_line" =~ ^[[:space:]]*[0-9]+[[:space:]]+([0-9]+)x([0-9]+)@([0-9]+([.][0-9]+)?) ]]; then
+                mode_width="${BASH_REMATCH[1]}"
+                mode_height="${BASH_REMATCH[2]}"
+                mode_fps="$(awk -v fps="${BASH_REMATCH[3]}" 'BEGIN { printf "%.0f", fps }')"
+                mode_short_side="$(min_int "$mode_width" "$mode_height")"
+                if ((mode_fps >= 59 && mode_short_side > display_60_short_side)); then
+                    display_60_short_side="$mode_short_side"
+                fi
+            fi
+        done < <(kmsprint -m 2>/dev/null)
     fi
 
     for candidate in "$asound_root"/card*/eld*; do
@@ -442,6 +458,11 @@ while true; do
         echo "The connected display has no supported video mode." >&2
         exit 1
     fi
+    hls_60_level="$(highest_video_level "$display_60_short_side")"
+    mirror_fps=30
+    if ((hls_60_level >= hls_max)); then
+        mirror_fps=60
+    fi
     mirror_width="$(video_width_for_height "$hls_max")"
     hls_profile="AVC:${hls_max},${hls_max};HEVC:0;VP9:0;AV1:0"
 
@@ -451,7 +472,7 @@ while true; do
         -custom "$hls_profile"
         -s "${mirror_width}x${hls_max}"
         "${decoder_args[@]}"
-        -vsync no -low-latency -fps 60
+        -vsync no -low-latency -fps "$mirror_fps"
         -vs "$video_sink"
     )
     if [[ -n "$alsa_device" ]]; then
