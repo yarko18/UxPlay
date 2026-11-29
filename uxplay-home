@@ -542,9 +542,28 @@ print_runtime_errors() {
     printf '\n' >&2
 }
 
+display_modes_with_refresh() {
+    if command -v modetest >/dev/null 2>&1; then
+        LC_ALL=C modetest -D "$drm_device" -c 2>/dev/null | awk -v name="$display_name" '
+            $1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ &&
+                ($3 == "connected" || $3 == "disconnected" || $3 == "unknown") {
+                selected = ($3 == "connected" && $4 == name)
+                next
+            }
+            selected && $1 ~ /^#[0-9]+$/ && $3 ~ /^[0-9]+([.][0-9]+)?$/ &&
+                $4 ~ /^[1-9][0-9]*$/ && $8 ~ /^[1-9][0-9]*$/ &&
+                $0 !~ /interlace/ {
+                printf "%s %sx%s@%s\n", substr($1, 2), $4, $8, $3
+            }
+        ' || true
+    elif command -v kmsprint >/dev/null 2>&1; then
+        LC_ALL=C kmsprint --device="$drm_device" -m 2>/dev/null || true
+    fi
+}
+
 refresh_hardware() {
     local candidate drm_card mode mode_width mode_height mode_pixels
-    local mode_short_side
+    local mode_short_side mode_line mode_fps
 
     connector=""
     drm_device=""
@@ -608,8 +627,7 @@ refresh_hardware() {
         [[ -r "$connector/dpms" ]] && display_dpms="$(<"$connector/dpms")"
     fi
 
-    if [[ -n "$connector" && -n "$drm_device" ]] && \
-       command -v kmsprint >/dev/null 2>&1; then
+    if [[ -n "$connector" && -n "$drm_device" ]]; then
         while IFS= read -r mode_line; do
             if [[ "$mode_line" =~ ^[[:space:]]*[0-9]+[[:space:]]+([0-9]+)x([0-9]+)@([0-9]+([.][0-9]+)?) ]]; then
                 mode_width="${BASH_REMATCH[1]}"

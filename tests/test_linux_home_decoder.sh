@@ -64,4 +64,49 @@ wait "$launcher_pid" 2>/dev/null || true
 grep -q -- '-v4l2 -vc identity -bt709 -srgb no' "$args_file"
 grep -q -- '-s 1920x1080' "$args_file"
 
+cat >"$test_root/tools/modetest" <<'INNER_EOF'
+#!/usr/bin/env bash
+[[ "$*" == "-D $UXPLAY_TEST_DRI/card0 -c" ]] || exit 1
+cat "$UXPLAY_TEST_MODETEST"
+INNER_EOF
+chmod 0755 "$test_root/tools/modetest"
+
+check_modetest_profile() {
+    local expected_profile="$1" expected_fps="$2"
+    rm -f "$args_file"
+    env PATH="$test_root/tools:$PATH" \
+        UXPLAY_FAKE_ARGS="$args_file" \
+        UXPLAY_TEST_DRI="$test_root/dri" \
+        UXPLAY_TEST_MODETEST="$test_root/modes.modetest" \
+        "$test_root/package/uxplay-home" "${args[@]}" >/dev/null 2>&1 &
+    launcher_pid=$!
+    sleep 1
+    kill -TERM "$launcher_pid" 2>/dev/null || true
+    wait "$launcher_pid" 2>/dev/null || true
+    grep -q -- "-custom $expected_profile" "$args_file"
+    grep -q -- "-fps $expected_fps" "$args_file"
+}
+
+cat >"$test_root/modes.modetest" <<'INNER_EOF'
+Connectors:
+id encoder status name size (mm) modes encoders
+29 28 connected HDMI-A-1 890x500 1 94
+  modes:
+  #0 1920x1080 59.94 1920 2008 2052 2200 1080 1084 1089 1125 148352 flags: phsync, pvsync; type: preferred, driver
+INNER_EOF
+check_modetest_profile 'AVC:1080,1080;HEVC:0;VP9:0;AV1:0' 60
+
+cat >"$test_root/modes.modetest" <<'INNER_EOF'
+Connectors:
+id encoder status name size (mm) modes encoders
+29 28 connected HDMI-A-1 890x500 3 94
+  modes:
+  #0 1920x1080 30.00 1920 2008 2052 2200 1080 1084 1089 1125 74250 flags: phsync, pvsync; type: preferred, driver
+  #1 1920x1080i 60.00 1920 2008 2052 2200 1080 1084 1094 1125 74250 flags: phsync, pvsync, interlace; type: driver
+30 27 connected DP-1 160x90 1 27
+  modes:
+  #0 1920x1080 60.00 1920 2008 2052 2200 1080 1084 1089 1125 148500 flags: phsync, pvsync; type: preferred, driver
+INNER_EOF
+check_modetest_profile 'AVC:1080,0;HEVC:0;VP9:0;AV1:0' 30
+
 echo "linux home decoder test: PASS"
