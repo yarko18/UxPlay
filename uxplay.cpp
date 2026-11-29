@@ -243,14 +243,51 @@ typedef struct video_request_s {
 
 static void set_pending_hls_request(const char *location) {
     g_mutex_lock(&video_request_mutex);
+    /* Accepting /play and cancelling its preparation deadline are one
+     * operation with respect to both late mirror TEARDOWN and the timer. */
+    hls_prepare_pending = false;
+    remote_video_session = true;
+    hls_to_rtp_requested = false;
     pending_video_url.assign(location ? location : "");
     pending_preserve_connections = true;
     pending_video_request_valid = true;
     g_mutex_unlock(&video_request_mutex);
 }
 
+static bool arm_hls_preparation(int64_t now_us) {
+    g_mutex_lock(&video_request_mutex);
+    /* /play may precede the old mirror stream's TEARDOWN.  Its URL remains
+     * accepted even after the lifecycle consumes the pending request. */
+    bool arm = !remote_video_session.load() && !hls_prepare_pending.load() &&
+               !pending_video_request_valid;
+    if (arm) {
+        hls_prepare_deadline_us = now_us +
+            ((int64_t) HLS_PREPARE_TIMEOUT_SECONDS * G_USEC_PER_SEC);
+        hls_prepare_pending = true;
+    }
+    g_mutex_unlock(&video_request_mutex);
+    return arm;
+}
+
+static bool expire_hls_preparation(int64_t now_us) {
+    g_mutex_lock(&video_request_mutex);
+    bool expired = hls_prepare_pending.load() &&
+                   now_us >= hls_prepare_deadline_us.load() &&
+                   !remote_video_session.load() && !pending_video_request_valid;
+    if (expired) {
+        hls_prepare_pending = false;
+        hls_to_rtp_requested = true;
+        pending_video_url.clear();
+        pending_preserve_connections = true;
+        pending_video_request_valid = true;
+    }
+    g_mutex_unlock(&video_request_mutex);
+    return expired;
+}
+
 static void set_pending_rtp_request(bool preserve_connections) {
     g_mutex_lock(&video_request_mutex);
+    hls_prepare_pending = false;
     pending_video_url.clear();
     pending_preserve_connections = preserve_connections;
     pending_video_request_valid = true;
@@ -788,14 +825,9 @@ static gboolean feedback_callback(gpointer loop) {
 }
 
 static gboolean reset_callback(gpointer loop) {
-    if (hls_prepare_pending.load() &&
-        g_get_monotonic_time() >= hls_prepare_deadline_us.load() &&
-        hls_prepare_pending.exchange(false)) {
+    if (expire_hls_preparation(g_get_monotonic_time())) {
         LOGE("HLS preparation timed out after %d seconds; returning to the RTP idle renderer",
              HLS_PREPARE_TIMEOUT_SECONDS);
-        remote_video_session = false;
-        hls_to_rtp_requested = true;
-        set_pending_rtp_request(true);
         relaunch_video = true;
         g_main_loop_quit((GMainLoop *) loop);
         return TRUE;
@@ -2789,10 +2821,20 @@ extern "C" void video_reset(void *cls, reset_type_t type) {
          * resetting here would only construct another RTP renderer because
          * the local HLS URL does not exist yet. */
         remote_clock_offset = 0;
-        hls_prepare_deadline_us = g_get_monotonic_time() +
-                                  ((int64_t) HLS_PREPARE_TIMEOUT_SECONDS * G_USEC_PER_SEC);
-        hls_prepare_pending = true;
-        LOGD("HLS preparation deadline armed for %d seconds", HLS_PREPARE_TIMEOUT_SECONDS);
+        /* A late mirror TEARDOWN for a stream that /play has already replaced
+         * must not arm or extend the HLS preparation deadline.  /play owns the
+         * pending video request and the renderer transition. */
+        if (remote_video_session.load() || pending_video_request_valid) {
+            hls_prepare_pending = false;
+            hls_prepare_deadline_us = 0;
+            LOGD("Ignoring late mirror TEARDOWN after /play");
+            return;
+        }
+        if (arm_hls_preparation(g_get_monotonic_time())) {
+            LOGD("HLS preparation deadline armed for %d seconds", HLS_PREPARE_TIMEOUT_SECONDS);
+        } else {
+            LOGD("Mirror TEARDOWN does not rearm HLS preparation: /play accepted or deadline already armed");
+        }
         return;
     case RESET_TYPE_HLS_TO_RTP:
         LOGD("video_reset: type = HLS_to_RTP");
@@ -3320,9 +3362,6 @@ extern "C" bool get_hls_single_variant(void *cls) {
 extern "C" void on_video_play(void *cls, const char* location, const float start_position) {
     /* start_position needs to be implemented */
     video_renderer_set_start(start_position);
-    hls_prepare_pending = false;
-    hls_to_rtp_requested = false;
-    remote_video_session = true;
     set_pending_hls_request(location);
     relaunch_video = true;
     LOGI("********************on_video_play: location = %s*** start position %f ********************", location, start_position);

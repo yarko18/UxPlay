@@ -158,6 +158,19 @@ endif()
 
 
 install( TARGETS  uxplay RUNTIME DESTINATION bin )
+
+option(BUILD_REGRESSION_TESTS "Build local HLS transition and sink lifetime tests" OFF)
+if(BUILD_REGRESSION_TESTS)
+    enable_testing()
+    add_executable(test_hls_preparation tests/test_hls_preparation.cpp)
+    target_link_libraries(test_hls_preparation renderers airplay)
+    if(DBUS_FOUND)
+        target_link_libraries(test_hls_preparation ${DBUS_LIBRARY})
+    endif()
+    add_test(NAME hls_preparation COMMAND test_hls_preparation)
+    set_tests_properties(hls_preparation PROPERTIES
+        ENVIRONMENT "G_DEBUG=fatal-criticals" TIMEOUT 30)
+endif()
 install( FILES uxplay.1 DESTINATION ${CMAKE_INSTALL_MANDIR}/man1 )
 install( FILES README.md README.txt README.html LICENSE DESTINATION ${CMAKE_INSTALL_DOCDIR} ) 
 install( FILES lib/llhttp/LICENSE-MIT DESTINATION ${CMAKE_INSTALL_DOCDIR}/llhttp )
