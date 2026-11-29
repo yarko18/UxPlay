@@ -64,6 +64,7 @@ env \
     --asound-root "$test_root/asound" \
     --display-poll-seconds 1 \
     --restart-delay-seconds 1 \
+    --audio-backend alsa \
     --log-file "$test_root/uxplay.log" \
     >"$test_root/launcher.out" 2>&1 &
 launcher_pid=$!

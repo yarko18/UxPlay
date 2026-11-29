@@ -56,6 +56,7 @@ common_args=(
     --dri-root "$test_root/dri"
     --asound-root "$test_root/asound"
     --display-poll-seconds 1
+    --audio-backend alsa
     --log-file "$test_root/uxplay.log"
 )
 

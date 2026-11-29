@@ -656,7 +656,7 @@ pulse_socket_candidates() {
 gst_pulse_test() {
     local server="$1"
     if [[ -n "$server" ]]; then
-        timeout 2 gst-launch-1.0 -q audiotestsrc wave=silence num-buffers=1 ! "pulsesink server=$server" >/dev/null 2>&1
+        timeout 2 gst-launch-1.0 -q audiotestsrc wave=silence num-buffers=1 ! pulsesink "server=$server" >/dev/null 2>&1
     else
         timeout 2 gst-launch-1.0 -q audiotestsrc wave=silence num-buffers=1 ! pulsesink >/dev/null 2>&1
     fi

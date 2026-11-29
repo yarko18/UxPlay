@@ -48,6 +48,7 @@ args=(
     --asound-root "$test_root/asound"
     --display-poll-seconds 1
     --log-file "$test_root/uxplay.log"
+    --audio-backend alsa
     --decoder v4l2h264dec
 )
 args_file="$test_root/args"

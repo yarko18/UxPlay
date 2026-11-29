@@ -64,6 +64,7 @@ commit (UX-001/UX-006), затем передать результаты арх�
   `auto` ищет доступные PulseAudio-серверы и при необходимости запрашивает
   выбор или откатывается на ALSA. Добавлены функции проверки PulseAudio
   через `gst-launch` и `pactl`/`wpctl`.
+  Исправлен синтаксис `gst-launch` для `pulsesink server=...` (отдельный аргумент).
 - **Проверки:** `bash -n uxplay-home` и все `tests/test_linux_home*.sh` — PASS,
   каждый тест запущен дважды. Новые тесты покрывают CLI-флаги, PulseAudio
   backend, fallback на ALSA и ошибку неизвестного аргумента.
