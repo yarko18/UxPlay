@@ -1,6 +1,6 @@
 # Статус и передача следующей сессии
 
-Обновлено: 2026-11-29 (Europe/Prague).
+Обновлено: 2026-11-30 (Europe/Prague).
 
 ## Текущий снимок
 
@@ -34,6 +34,11 @@
   Подтверждён только read-only запрос server-info; воспроизведение через этот
   endpoint ещё не проверено. Путь теперь включён в автопоиск launcher (UX-013);
   его также можно указать существующим `--pulse-server`.
+- Монтирования HA на homeserver (`samba_media`, `samba_backups`) переведены с
+  петлевого CIFS на петлевое NFS: Supervisor 2026.05+ передаёт `retrans=0`,
+  который ядро Debian 6.1 не поддерживает. Шум `cifs: Unknown parameter
+  'retrans'` в dmesg/tty1 устранён; бэкапы HA снова пишутся на NTFS-диск
+  `/home/yarko/ndrive`. Детали — в журнале 2026-11-30.
 
 ## Тестовые платформы
 
@@ -66,6 +71,41 @@ PulseAudio и повторное подключение. Изменения serv
 headless), UX-012 (поток ошибок audio) и UX-001 (интеграционная регрессия).
 
 ## Журнал задач
+
+### 2026-11-30 — HA Supervised: бэкапы и медиатека переведены на NFS
+
+- **Реализовано (установлено на хост):** homeserver `192.168.0.95`, вне
+  Git-репозитория. Найден источник `cifs: Unknown parameter 'retrans'`:
+  Supervisor ≥ 2026.05.1 передаёт `retrans=0` в опциях CIFS
+  (home-assistant/supervisor#6896, #7206), а ядро Debian 6.1.0-29-amd64 не
+  поддерживает `retrans` для CIFS (нужно 6.6+). Петлевые CIFS-монтирования
+  `samba_media` и `samba_backups` (Samba → локальный NTFS-диск `/dev/sda1`,
+  `/home/yarko/ndrive`) не работали с ~27.06.2026; автоматические бэкапы HA
+  молча падали в локальный `/usr/share/hassio/backup`. Установлен
+  `nfs-kernel-server` (единственный новый пакет); в `/etc/exports` — два
+  экспорта только на `127.0.0.1` (`data/media` ro; `data/backups/homeserver/
+  homeassistant` rw, `no_root_squash`); исходный файл сохранён как
+  `/etc/exports.bak-2026-11-30`. В HA оба CIFS-монтирования удалены и
+  добавлены как NFS с теми же именами и путями; `default_backup_mount`
+  восстановлен на `samba_backups` (подтверждено по `mounts.json`). Пароль
+  Samba исчез из `mounts.json` и `.mounts_credentials/` (Supervisor очистил
+  сам). `smb.conf` не менялся; телефон и Windows продолжают работать через
+  SMB. `/tmp/nfs-test` удалён.
+- **Проверки:** read-only SSH: `exportfs -v`, `findmnt` — обе NFSv4.2-морты
+  `active mounted`, failed-юнитов нет; `dmesg` без новых `retrans`-сообщений.
+  Тесты loopback-монтирования (ro и rw+touch) на ntfs-3g выполнены
+  пользователем — PASS; ручной бэкап `after_smb_changes_2026-11-30_01.50_*.tar`
+  создан пользователем и виден на ndrive через mount. Не проверены: первый
+  автоматический бэкап и библиотека Music Assistant после переключения.
+- **Осталось:** дождаться первого автоматического бэкапа на ndrive
+  (еженедельно ~05:00), затем удалить `/etc/exports.bak-2026-11-30`;
+  пользователь подтверждает библиотеку Music Assistant по `/share/samba_media`
+  (имя монтирования сохранено ради этого пути). Upstream-баг Supervisor
+  остаётся открытым; если ядро обновится до 6.6+, можно вернуть CIFS, NFS
+  работает независимо.
+- **Review:** самопроверка основным агентом; ожидает review архитектора.
+- **Следующий шаг:** пользователь проверяет Music Assistant и первый
+  автоматический бэкап; затем возврат к UX-011 headless-матрице.
 
 ### 2026-11-29 — Headless homeserver и человеко-читаемая архитектура
 
